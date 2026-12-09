@@ -1,0 +1,61 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Deny all access by default
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedInVerified() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isPlatformReviewerStorage() {
+      return isSignedInVerified() && (
+        ('platformRole' in request.auth.token && request.auth.token.platformRole in ['root_owner', 'platform_admin']) ||
+        request.auth.token.email == 'digitalsoutien@gmail.com'
+      );
+    }
+
+    function isAllowedDocType() {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 25 * 1024 * 1024
+        && request.resource.contentType.matches('^(application/pdf|image/(jpeg|jpg|png|webp|heic|heif))$');
+    }
+
+    // Private registration documents bucket:
+    // /registrations/{applicantUid}/{requestId}/{fileName}
+    // Never public. Readable only by owner applicant or authorized Platform Reviewers.
+    match /registrations/{applicantUid}/{requestId}/{fileName} {
+      allow read: if isSignedInVerified() && (
+        request.auth.uid == applicantUid ||
+        isPlatformReviewerStorage()
+      );
+      allow create, update: if isSignedInVerified()
+        && request.auth.uid == applicantUid
+        && isAllowedDocType();
+      allow delete: if isSignedInVerified() && (
+        request.auth.uid == applicantUid ||
+        isPlatformReviewerStorage()
+      );
+    }
+
+    // Temporary pre-submission registration staging documents:
+    // /tempRegistrations/{applicantUid}/{draftId}/{fileName}
+    match /tempRegistrations/{applicantUid}/{draftId}/{fileName} {
+      allow read: if isSignedInVerified() && (
+        request.auth.uid == applicantUid ||
+        isPlatformReviewerStorage()
+      );
+      allow create, update: if isSignedInVerified()
+        && request.auth.uid == applicantUid
+        && isAllowedDocType();
+      allow delete: if isSignedInVerified() && (
+        request.auth.uid == applicantUid ||
+        isPlatformReviewerStorage()
+      );
+    }
+  }
+}

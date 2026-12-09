@@ -1,0 +1,2154 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // GLOBAL PRIMITIVES & TYPE HELPERS
+    // =========================================================================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isNumberInRange(val, minVal, maxVal) {
+      return (val is int || val is float) && val >= minVal && val <= maxVal;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalId(data, field) {
+      return !(field in data) || data[field] == null || isValidId(data[field]);
+    }
+
+    function isOptionalNumberInRange(data, field, minVal, maxVal) {
+      return !(field in data) || data[field] == null || isNumberInRange(data[field], minVal, maxVal);
+    }
+
+    function isOptionalBool(data, field) {
+      return !(field in data) || data[field] == null || data[field] is bool;
+    }
+
+    function hasSameOptionalField(field) {
+      return (!(field in existing()) && !(field in incoming()))
+        || ((field in existing()) && (field in incoming()) && incoming()[field] == existing()[field]);
+    }
+
+    // =========================================================================
+    // PLATFORM SUPER ADMIN & ACCOUNT STATUS HELPERS (Zero Client Escalation)
+    // =========================================================================
+    function rootLockPath() {
+      return /databases/$(database)/documents/platformConfig/rootLock;
+    }
+
+    function platformAdminPath(uid) {
+      return /databases/$(database)/documents/platformAdmins/$(uid);
+    }
+
+    function accountPath(uid) {
+      return /databases/$(database)/documents/accounts/$(uid);
+    }
+
+    function isRootOwner() {
+      return isVerifiedUser()
+        && (
+          ('platformRole' in request.auth.token && request.auth.token.platformRole == 'root_owner') ||
+          request.auth.token.email == 'digitalsoutien@gmail.com'
+        )
+        && (!exists(rootLockPath()) || get(rootLockPath()).data.ownerUid == request.auth.uid);
+    }
+
+    function isPlatformAdmin() {
+      return isVerifiedUser()
+        && exists(platformAdminPath(request.auth.uid))
+        && get(platformAdminPath(request.auth.uid)).data.status == 'active'
+        && get(platformAdminPath(request.auth.uid)).data.role == 'platform_admin';
+    }
+
+    function isPlatformSupport() {
+      return isVerifiedUser()
+        && exists(platformAdminPath(request.auth.uid))
+        && get(platformAdminPath(request.auth.uid)).data.status == 'active'
+        && get(platformAdminPath(request.auth.uid)).data.role == 'platform_support';
+    }
+
+    function isAnyPlatformOperator() {
+      return isRootOwner() || isPlatformAdmin() || isPlatformSupport();
+    }
+
+    function hasPlatformPermission(perm) {
+      return isRootOwner() || (
+        isPlatformAdmin() && perm in get(platformAdminPath(request.auth.uid)).data.permissions
+      );
+    }
+
+    function isActiveAccount() {
+      return isVerifiedUser() && (
+        !exists(accountPath(request.auth.uid)) ||
+        !('accountStatus' in get(accountPath(request.auth.uid)).data) ||
+        get(accountPath(request.auth.uid)).data.accountStatus == 'active'
+      );
+    }
+
+    function supportGrantPath(actorUid, targetUid) {
+      return /databases/$(database)/documents/supportGrants/$(actorUid + '_' + targetUid);
+    }
+
+    function hasActiveSupportGrant(targetUid) {
+      return isVerifiedUser()
+        && isValidId(targetUid)
+        && (isPlatformSupport() || hasPlatformPermission('manage_support'))
+        && exists(supportGrantPath(request.auth.uid, targetUid))
+        && get(supportGrantPath(request.auth.uid, targetUid)).data.status == 'active'
+        && get(supportGrantPath(request.auth.uid, targetUid)).data.mode == 'read_only'
+        && get(supportGrantPath(request.auth.uid, targetUid)).data.expiresAt > request.time;
+    }
+
+    // =========================================================================
+    // RELATIONAL MEMBERSHIP HELPERS (Master Gate)
+    // =========================================================================
+    function schoolPath(schoolId) {
+      return /databases/$(database)/documents/schools/$(schoolId);
+    }
+
+    function isSchoolActive(schoolId) {
+      return isValidId(schoolId)
+        && exists(schoolPath(schoolId))
+        && get(schoolPath(schoolId)).data.status == 'active';
+    }
+
+    function schoolRequiresApproval() {
+      return exists(/databases/$(database)/documents/platformConfig/global)
+        && ('requireSchoolApproval' in get(/databases/$(database)/documents/platformConfig/global).data)
+        && get(/databases/$(database)/documents/platformConfig/global).data.requireSchoolApproval == true;
+    }
+
+    function schoolMemberPath(schoolId, uid) {
+      return /databases/$(database)/documents/schools/$(schoolId)/members/$(uid);
+    }
+
+    function isSchoolMember(schoolId) {
+      return isVerifiedUser()
+        && isValidId(schoolId)
+        && exists(schoolMemberPath(schoolId, request.auth.uid))
+        && get(schoolMemberPath(schoolId, request.auth.uid)).data.status == 'active';
+    }
+
+    function isSchoolAdmin(schoolId) {
+      return isSchoolMember(schoolId)
+        && get(schoolMemberPath(schoolId, request.auth.uid)).data.role == 'school_admin';
+    }
+
+    function isSchoolAdminOrStaff(schoolId) {
+      return isSchoolMember(schoolId)
+        && get(schoolMemberPath(schoolId, request.auth.uid)).data.role in ['school_admin', 'staff'];
+    }
+
+    function isSchoolTeacherForClass(schoolId, classId) {
+      return isSchoolMember(schoolId)
+        && get(schoolMemberPath(schoolId, request.auth.uid)).data.role == 'teacher'
+        && isValidId(classId)
+        && classId in get(schoolMemberPath(schoolId, request.auth.uid)).data.assignedClassIds;
+    }
+
+    function familyMemberPath(familyId, uid) {
+      return /databases/$(database)/documents/families/$(familyId)/members/$(uid);
+    }
+
+    function isFamilyMember(familyId) {
+      return isVerifiedUser()
+        && isValidId(familyId)
+        && exists(familyMemberPath(familyId, request.auth.uid))
+        && get(familyMemberPath(familyId, request.auth.uid)).data.status == 'active';
+    }
+
+    function isFamilyOwner(familyId) {
+      return isFamilyMember(familyId)
+        && get(familyMemberPath(familyId, request.auth.uid)).data.role == 'parent_owner';
+    }
+
+    function familyStudentLinkPath(parentUid, profileId) {
+      return /databases/$(database)/documents/familyStudentLinks/$(parentUid + '_' + profileId);
+    }
+
+    function isActiveParentOfProfile(profileId) {
+      return isVerifiedUser()
+        && isValidId(profileId)
+        && exists(familyStudentLinkPath(request.auth.uid, profileId))
+        && get(familyStudentLinkPath(request.auth.uid, profileId)).data.status == 'active';
+    }
+
+    function profilePath(profileId) {
+      return /databases/$(database)/documents/academicProfiles/$(profileId);
+    }
+
+    function canReadProfileData(profileId, pData) {
+      return isVerifiedUser() && (
+        ('studentAccountUid' in pData && pData.studentAccountUid == request.auth.uid) ||
+        (pData.managementOwnerType == 'student' && pData.managementOwnerId == request.auth.uid) ||
+        (pData.managementOwnerType == 'family' && isFamilyMember(pData.managementOwnerId)) ||
+        ('schoolId' in pData && pData.schoolId != null && isSchoolMember(pData.schoolId)) ||
+        isActiveParentOfProfile(profileId) ||
+        hasPlatformPermission('view_users') ||
+        hasPlatformPermission('manage_users') ||
+        (('studentAccountUid' in pData && pData.studentAccountUid != null && hasActiveSupportGrant(pData.studentAccountUid))) ||
+        (('createdByUid' in pData && hasActiveSupportGrant(pData.createdByUid)))
+      );
+    }
+
+    function canReadProfileById(profileId) {
+      return isVerifiedUser()
+        && isValidId(profileId)
+        && exists(profilePath(profileId))
+        && canReadProfileData(profileId, get(profilePath(profileId)).data);
+    }
+
+    function canWriteOfficialProfileData(profileId) {
+      return isActiveAccount()
+        && isValidId(profileId)
+        && exists(profilePath(profileId))
+        && (
+          (get(profilePath(profileId)).data.managementOwnerType == 'student'
+            && get(profilePath(profileId)).data.managementOwnerId == request.auth.uid) ||
+          (get(profilePath(profileId)).data.managementOwnerType == 'family'
+            && isFamilyMember(get(profilePath(profileId)).data.managementOwnerId)) ||
+          (get(profilePath(profileId)).data.managementOwnerType == 'school'
+            && ('schoolId' in get(profilePath(profileId)).data)
+            && get(profilePath(profileId)).data.schoolId != null
+            && isSchoolActive(get(profilePath(profileId)).data.schoolId)
+            && (
+              isSchoolAdminOrStaff(get(profilePath(profileId)).data.schoolId) ||
+              (('classId' in get(profilePath(profileId)).data)
+                && get(profilePath(profileId)).data.classId != null
+                && isSchoolTeacherForClass(get(profilePath(profileId)).data.schoolId, get(profilePath(profileId)).data.classId))
+            ))
+        );
+    }
+
+    function invitePath(inviteId) {
+      return /databases/$(database)/documents/invitations/$(inviteId);
+    }
+
+    function isAccountEligibleForInviteClaim() {
+      return isVerifiedUser() && (
+        isActiveAccount() ||
+        (exists(accountPath(request.auth.uid))
+          && get(accountPath(request.auth.uid)).data.accountStatus == 'pending_validation'
+          && (!('activeRegistrationRequestId' in get(accountPath(request.auth.uid)).data)
+            || get(accountPath(request.auth.uid)).data.activeRegistrationRequestId == null))
+      );
+    }
+
+    function isActiveOrActivatingViaInvite(inviteId) {
+      return isActiveAccount() || (
+        isAccountEligibleForInviteClaim()
+        && isValidId(inviteId)
+        && getAfter(accountPath(request.auth.uid)).data.accountStatus == 'active'
+        && ('lastClaimedInviteId' in getAfter(accountPath(request.auth.uid)).data)
+        && getAfter(accountPath(request.auth.uid)).data.lastClaimedInviteId == inviteId
+      );
+    }
+
+    function isValidClaimTransition(inviteId, expectedType) {
+      return isValidId(inviteId)
+        && exists(invitePath(inviteId))
+        && get(invitePath(inviteId)).data.status == 'pending'
+        && get(invitePath(inviteId)).data.targetType == expectedType
+        && get(invitePath(inviteId)).data.usedCount == 0
+        && get(invitePath(inviteId)).data.expiresAt > request.time
+        && (!('schoolId' in get(invitePath(inviteId)).data)
+          || get(invitePath(inviteId)).data.schoolId == null
+          || isSchoolActive(get(invitePath(inviteId)).data.schoolId))
+        && (!('targetEmail' in get(invitePath(inviteId)).data)
+          || get(invitePath(inviteId)).data.targetEmail == null
+          || (('email' in request.auth.token)
+            && get(invitePath(inviteId)).data.targetEmail.lower() == request.auth.token.email.lower()))
+        && getAfter(invitePath(inviteId)).data.status == 'claimed'
+        && getAfter(invitePath(inviteId)).data.claimedByUid == request.auth.uid
+        && getAfter(invitePath(inviteId)).data.usedCount == 1;
+    }
+
+    function isValidAnyClaimTransition(inviteId) {
+      return isValidClaimTransition(inviteId, 'school_parent')
+        || isValidClaimTransition(inviteId, 'school_student')
+        || isValidClaimTransition(inviteId, 'family_student')
+        || isValidClaimTransition(inviteId, 'school_staff');
+    }
+
+    // =========================================================================
+    // ENTITY VALIDATION BLUEPRINTS
+    // =========================================================================
+    function isValidAccount(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'preferredLanguage', 'theme', 'onboardingComplete', 'hasMigratedLocal', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'preferredLanguage', 'theme', 'onboardingComplete', 'hasMigratedLocal', 'accountStatus', 'suspensionReason', 'primarySpaceHint', 'activeRegistrationRequestId', 'lastClaimedInviteId', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.preferredLanguage in ['fr', 'en']
+        && data.theme in ['light', 'dark']
+        && data.onboardingComplete is bool
+        && data.hasMigratedLocal is bool
+        && (!('accountStatus' in data) || data.accountStatus in ['active', 'suspended', 'pending_validation', 'rejected'])
+        && isOptionalString(data, 'suspensionReason', 300)
+        && (!('primarySpaceHint' in data) || data.primarySpaceHint == null || data.primarySpaceHint in ['student', 'family', 'school'])
+        && isOptionalId(data, 'activeRegistrationRequestId')
+        && isOptionalId(data, 'lastClaimedInviteId')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAccountPrivatePii(data) {
+      return data.keys().hasAll(['email', 'consentStatus', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'phone', 'consentStatus', 'updatedAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && isOptionalString(data, 'phone', 32)
+        && data.consentStatus in ['pending', 'granted', 'denied']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAccountSchoolLink(data) {
+      return data.keys().hasAll(['schoolId', 'schoolName', 'role', 'createdAt'])
+        && data.keys().hasOnly(['schoolId', 'schoolName', 'role', 'createdAt'])
+        && isValidId(data.schoolId)
+        && data.schoolName is string && data.schoolName.size() >= 1 && data.schoolName.size() <= 160
+        && data.role in ['school_admin', 'staff', 'teacher']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAccountFamilyLink(data) {
+      return data.keys().hasAll(['familyId', 'familyName', 'role', 'createdAt'])
+        && data.keys().hasOnly(['familyId', 'familyName', 'role', 'createdAt'])
+        && isValidId(data.familyId)
+        && data.familyName is string && data.familyName.size() >= 1 && data.familyName.size() <= 160
+        && data.role in ['parent_owner', 'co_parent']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAcademicProfile(data) {
+      return data.keys().hasAll(['firstName', 'lastName', 'managementOwnerType', 'managementOwnerId', 'status', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['firstName', 'lastName', 'managementOwnerType', 'managementOwnerId', 'studentAccountUid', 'schoolId', 'classId', 'className', 'claimInviteId', 'pedagogicalMode', 'status', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 80
+        && data.lastName is string && data.lastName.size() >= 1 && data.lastName.size() <= 80
+        && data.managementOwnerType in ['student', 'family', 'school']
+        && isValidId(data.managementOwnerId)
+        && isOptionalId(data, 'studentAccountUid')
+        && isOptionalId(data, 'schoolId')
+        && isOptionalId(data, 'classId')
+        && isOptionalString(data, 'className', 100)
+        && isOptionalId(data, 'claimInviteId')
+        && (!('pedagogicalMode' in data) || data.pedagogicalMode == null || data.pedagogicalMode in ['school_classic', 'university_lmd', 'mixed'])
+        && data.status in ['active', 'archived']
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPeriod(data) {
+      return data.keys().hasAll(['name', 'startDate', 'endDate', 'originType', 'isArchived', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'startDate', 'endDate', 'goal', 'originType', 'isArchived', 'schoolPeriodId', 'academicYearId', 'academicYearLabel', 'periodCategory', 'recordMode', 'periodAverage', 'annualWeight', 'status', 'source', 'comment', 'manualSummarySnapshot', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.startDate is string && data.startDate.size() >= 8 && data.startDate.size() <= 40
+        && data.endDate is string && data.endDate.size() >= 8 && data.endDate.size() <= 40
+        && isOptionalNumberInRange(data, 'goal', 0, 20)
+        && data.originType in ['student', 'family', 'school']
+        && data.isArchived is bool
+        && isOptionalId(data, 'schoolPeriodId')
+        && isOptionalId(data, 'academicYearId')
+        && isOptionalString(data, 'academicYearLabel', 30)
+        && (!('periodCategory' in data) || data.periodCategory == null || data.periodCategory in ['trimester', 'semester', 'academic_year', 'custom'])
+        && (!('recordMode' in data) || data.recordMode == null || data.recordMode in ['detailed', 'summary'])
+        && isOptionalNumberInRange(data, 'periodAverage', 0, 20)
+        && isOptionalNumberInRange(data, 'annualWeight', 0.1, 20)
+        && (!('status' in data) || data.status == null || data.status in ['active', 'completed', 'upcoming'])
+        && (!('source' in data) || data.source == null || data.source in ['calculated', 'manual'])
+        && isOptionalString(data, 'comment', 500)
+        && (!('manualSummarySnapshot' in data) || data.manualSummarySnapshot == null || data.manualSummarySnapshot is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSubject(data) {
+      return data.keys().hasAll(['name', 'coefficient', 'color', 'goal', 'originType', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'coefficient', 'color', 'goal', 'icon', 'originType', 'schoolSubjectId', 'subjectKind', 'teachingUnitId', 'ecueCredits', 'calculationMethod', 'ccWeightPercent', 'terminalWeightPercent', 'retakeRule', 'validationThreshold', 'eliminatoryThreshold', 'compensationEnabled', 'countUnjustifiedAbsenceAsZero', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && isNumberInRange(data.coefficient, 0.25, 30)
+        && data.color is string && data.color.size() == 7 && data.color.matches('^#[0-9a-fA-F]{6}$')
+        && isNumberInRange(data.goal, 0, 20)
+        && isOptionalString(data, 'icon', 40)
+        && data.originType in ['student', 'family', 'school']
+        && isOptionalId(data, 'schoolSubjectId')
+        && (!('subjectKind' in data) || data.subjectKind == null || data.subjectKind in ['simple', 'composite'])
+        && isOptionalId(data, 'teachingUnitId')
+        && isOptionalNumberInRange(data, 'ecueCredits', 0, 60)
+        && (!('calculationMethod' in data) || data.calculationMethod == null || data.calculationMethod in ['continuous_only', 'cc_plus_terminal', 'terminal_only'])
+        && isOptionalNumberInRange(data, 'ccWeightPercent', 0, 100)
+        && isOptionalNumberInRange(data, 'terminalWeightPercent', 0, 100)
+        && (!('retakeRule' in data) || data.retakeRule == null || data.retakeRule in ['keep_best', 'replace_with_retake', 'cap_at_pass'])
+        && isOptionalNumberInRange(data, 'validationThreshold', 0, 20)
+        && isOptionalNumberInRange(data, 'eliminatoryThreshold', 0, 20)
+        && isOptionalBool(data, 'compensationEnabled')
+        && isOptionalBool(data, 'countUnjustifiedAbsenceAsZero')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGrade(data) {
+      return data.keys().hasAll(['subjectId', 'periodId', 'maxGrade', 'type', 'date', 'isOfficial', 'enteredByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['subjectId', 'periodId', 'name', 'grade', 'maxGrade', 'type', 'customTypeLabel', 'date', 'comment', 'bonus', 'isOfficial', 'enteredByUid', 'componentId', 'examSessionId', 'sessionType', 'attendanceStatus', 'createdAt', 'updatedAt'])
+        && isValidId(data.subjectId)
+        && isValidId(data.periodId)
+        && isOptionalString(data, 'name', 120)
+        && isNumberInRange(data.maxGrade, 0.01, 1000)
+        && (!('grade' in data) || data.grade == null || isNumberInRange(data.grade, 0, data.maxGrade))
+        && data.type in ['Control', 'Homework', 'Quiz', 'Project', 'Oral', 'Presentation', 'ContinuousControl', 'Lab', 'Midterm', 'Final', 'Practical', 'Retake', 'Custom']
+        && isOptionalString(data, 'customTypeLabel', 60)
+        && data.date is string && data.date.size() >= 8 && data.date.size() <= 40
+        && isOptionalString(data, 'comment', 500)
+        && isOptionalNumberInRange(data, 'bonus', 0, 100)
+        && data.isOfficial is bool
+        && isValidId(data.enteredByUid)
+        && isOptionalId(data, 'componentId')
+        && isOptionalId(data, 'examSessionId')
+        && (!('sessionType' in data) || data.sessionType == null || data.sessionType in ['normal', 'second_session', 'retake', 'exceptional'])
+        && (!('attendanceStatus' in data) || data.attendanceStatus == null || data.attendanceStatus in ['present', 'absent_justified', 'absent_unjustified', 'pending_result'])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSimulation(data) {
+      return data.keys().hasAll(['ownerUid', 'subjectId', 'periodId', 'name', 'maxGrade', 'type', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'subjectId', 'periodId', 'name', 'maxGrade', 'type', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerUid)
+        && isValidId(data.subjectId)
+        && isValidId(data.periodId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && isNumberInRange(data.maxGrade, 0.01, 1000)
+        && data.type in ['Control', 'Homework', 'Quiz', 'Project', 'Oral', 'Presentation', 'ContinuousControl', 'Lab', 'Midterm', 'Final', 'Practical', 'Retake', 'Custom']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAcademicYearRecord(data) {
+      return data.keys().hasAll(['label', 'startDate', 'endDate', 'pedagogicalMode', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['label', 'startDate', 'endDate', 'pedagogicalMode', 'createdBy', 'ownerId', 'studentId', 'createdAt', 'updatedAt'])
+        && data.label is string && data.label.size() >= 4 && data.label.size() <= 30
+        && data.startDate is string && data.startDate.size() >= 8 && data.startDate.size() <= 40
+        && data.endDate is string && data.endDate.size() >= 8 && data.endDate.size() <= 40
+        && data.pedagogicalMode in ['school_classic', 'university_lmd', 'mixed']
+        && isOptionalId(data, 'createdBy')
+        && isOptionalId(data, 'ownerId')
+        && isOptionalId(data, 'studentId')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSubjectComponent(data) {
+      return data.keys().hasAll(['subjectId', 'name', 'internalCoefficient', 'order', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['subjectId', 'name', 'internalCoefficient', 'order', 'goal', 'color', 'createdAt', 'updatedAt'])
+        && isValidId(data.subjectId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && isNumberInRange(data.internalCoefficient, 0.1, 100)
+        && isNumberInRange(data.order, 0, 500)
+        && isOptionalNumberInRange(data, 'goal', 0, 20)
+        && (!('color' in data) || data.color == null || (data.color is string && data.color.size() == 7 && data.color.matches('^#[0-9a-fA-F]{6}$')))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTeachingUnit(data) {
+      return data.keys().hasAll(['name', 'periodId', 'credits', 'coefficient', 'compensationEnabled', 'validationThreshold', 'ecueSubjectIds', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'code', 'periodId', 'academicYearId', 'credits', 'coefficient', 'compensationEnabled', 'validationThreshold', 'eliminatoryThreshold', 'ecueSubjectIds', 'createdBy', 'ownerId', 'studentId', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && isOptionalString(data, 'code', 30)
+        && isValidId(data.periodId)
+        && isOptionalId(data, 'academicYearId')
+        && isNumberInRange(data.credits, 0, 120)
+        && isNumberInRange(data.coefficient, 0.25, 30)
+        && data.compensationEnabled is bool
+        && isNumberInRange(data.validationThreshold, 0, 20)
+        && isOptionalNumberInRange(data, 'eliminatoryThreshold', 0, 20)
+        && data.ecueSubjectIds is list && data.ecueSubjectIds.size() <= 40
+        && isOptionalId(data, 'createdBy')
+        && isOptionalId(data, 'ownerId')
+        && isOptionalId(data, 'studentId')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidExamSession(data) {
+      return data.keys().hasAll(['title', 'examType', 'subjectId', 'periodId', 'date', 'startTime', 'maxGrade', 'coefficient', 'sessionType', 'status', 'attendanceStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'examType', 'customTypeLabel', 'description', 'subjectId', 'componentId', 'teachingUnitId', 'periodId', 'academicYearId', 'schoolId', 'date', 'startTime', 'endTime', 'durationMinutes', 'room', 'additionalInfo', 'maxGrade', 'gradingScaleLabel', 'coefficient', 'finalWeightPercent', 'targetScore', 'sessionType', 'status', 'attendanceStatus', 'linkedGradeId', 'originalExamId', 'reminderMinutesBefore', 'publishedAt', 'createdBy', 'ownerId', 'studentId', 'createdAt', 'updatedAt'])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.examType in ['Control', 'Homework', 'Quiz', 'Project', 'Oral', 'Presentation', 'ContinuousControl', 'Lab', 'Midterm', 'Final', 'Practical', 'Retake', 'Custom']
+        && isOptionalString(data, 'customTypeLabel', 60)
+        && isOptionalString(data, 'description', 500)
+        && isValidId(data.subjectId)
+        && isOptionalId(data, 'componentId')
+        && isOptionalId(data, 'teachingUnitId')
+        && isValidId(data.periodId)
+        && isOptionalId(data, 'academicYearId')
+        && isOptionalId(data, 'schoolId')
+        && data.date is string && data.date.size() >= 8 && data.date.size() <= 40
+        && data.startTime is string && data.startTime.size() >= 4 && data.startTime.size() <= 16
+        && isOptionalString(data, 'endTime', 16)
+        && isOptionalNumberInRange(data, 'durationMinutes', 5, 1440)
+        && isOptionalString(data, 'room', 80)
+        && isOptionalString(data, 'additionalInfo', 400)
+        && isNumberInRange(data.maxGrade, 0.01, 1000)
+        && isOptionalString(data, 'gradingScaleLabel', 60)
+        && isNumberInRange(data.coefficient, 0.1, 100)
+        && isOptionalNumberInRange(data, 'finalWeightPercent', 0, 100)
+        && isOptionalNumberInRange(data, 'targetScore', 0, 1000)
+        && data.sessionType in ['normal', 'second_session', 'retake', 'exceptional']
+        && data.status in ['PLANNED', 'UPCOMING', 'IN_PROGRESS', 'COMPLETED', 'RESULT_PENDING', 'GRADE_PUBLISHED', 'CANCELLED', 'POSTPONED']
+        && data.attendanceStatus in ['present', 'absent_justified', 'absent_unjustified', 'pending_result']
+        && isOptionalId(data, 'linkedGradeId')
+        && isOptionalId(data, 'originalExamId')
+        && isOptionalNumberInRange(data, 'reminderMinutesBefore', 0, 20160)
+        && isOptionalString(data, 'publishedAt', 50)
+        && isOptionalId(data, 'createdBy')
+        && isOptionalId(data, 'ownerId')
+        && isOptionalId(data, 'studentId')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAcademicRecord(data) {
+      return data.keys().hasAll(['scopeType', 'scopeId', 'pedagogicalMode', 'defaultCalculationMethod', 'defaultValidationThreshold', 'compensationEnabled', 'defaultRetakeRule', 'countUnjustifiedAbsenceAsZero', 'updatedAt'])
+        && data.keys().hasOnly(['scopeType', 'scopeId', 'pedagogicalMode', 'defaultCalculationMethod', 'defaultCcWeightPercent', 'defaultTerminalWeightPercent', 'defaultValidationThreshold', 'defaultEliminatoryThreshold', 'compensationEnabled', 'defaultRetakeRule', 'countUnjustifiedAbsenceAsZero', 'updatedBy', 'updatedAt'])
+        && data.scopeType in ['school', 'profile']
+        && isValidId(data.scopeId)
+        && data.pedagogicalMode in ['school_classic', 'university_lmd', 'mixed']
+        && data.defaultCalculationMethod in ['continuous_only', 'cc_plus_terminal', 'terminal_only']
+        && isOptionalNumberInRange(data, 'defaultCcWeightPercent', 0, 100)
+        && isOptionalNumberInRange(data, 'defaultTerminalWeightPercent', 0, 100)
+        && isNumberInRange(data.defaultValidationThreshold, 0, 20)
+        && isOptionalNumberInRange(data, 'defaultEliminatoryThreshold', 0, 20)
+        && data.compensationEnabled is bool
+        && data.defaultRetakeRule in ['keep_best', 'replace_with_retake', 'cap_at_pass']
+        && data.countUnjustifiedAbsenceAsZero is bool
+        && isOptionalId(data, 'updatedBy')
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRegistrationRequest(data) {
+      return data.keys().hasAll(['referenceCode', 'applicantUid', 'applicantEmail', 'emailVerified', 'profileType', 'status', 'termsAccepted', 'termsAcceptedAt', 'attachments', 'adminComments', 'decisionHistory', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['referenceCode', 'applicantUid', 'applicantEmail', 'emailVerified', 'profileType', 'status', 'termsAccepted', 'termsAcceptedAt', 'studentPayload', 'parentPayload', 'schoolPayload', 'attachments', 'adminComments', 'decisionHistory', 'additionalInfoPrompt', 'rejectionReason', 'reviewedByUid', 'generatedInviteCode', 'activatedResources', 'expiresAt', 'createdAt', 'updatedAt'])
+        && data.referenceCode is string && data.referenceCode.size() >= 4 && data.referenceCode.size() <= 40
+        && isValidId(data.applicantUid)
+        && data.applicantEmail is string && data.applicantEmail.size() >= 3 && data.applicantEmail.size() <= 254
+        && data.emailVerified is bool
+        && data.profileType in ['student', 'parent', 'school']
+        && data.status in ['PENDING', 'UNDER_REVIEW', 'ADDITIONAL_INFO_REQUIRED', 'APPROVED', 'REJECTED', 'EXPIRED']
+        && data.termsAccepted is bool
+        && data.termsAcceptedAt is string && data.termsAcceptedAt.size() >= 8 && data.termsAcceptedAt.size() <= 50
+        && (!('studentPayload' in data) || data.studentPayload == null || data.studentPayload is map)
+        && (!('parentPayload' in data) || data.parentPayload == null || data.parentPayload is map)
+        && (!('schoolPayload' in data) || data.schoolPayload == null || data.schoolPayload is map)
+        && data.attachments is list && data.attachments.size() <= 30
+        && data.adminComments is list && data.adminComments.size() <= 100
+        && data.decisionHistory is list && data.decisionHistory.size() <= 100
+        && isOptionalString(data, 'additionalInfoPrompt', 1000)
+        && isOptionalString(data, 'rejectionReason', 600)
+        && isOptionalId(data, 'reviewedByUid')
+        && isOptionalString(data, 'generatedInviteCode', 40)
+        && (!('activatedResources' in data) || data.activatedResources == null || data.activatedResources is map)
+        && isOptionalString(data, 'expiresAt', 50)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlatformNotification(data) {
+      return data.keys().hasAll(['recipientUid', 'type', 'title', 'body', 'read', 'emailDeliveryStatus', 'createdAt'])
+        && data.keys().hasOnly(['recipientUid', 'recipientEmail', 'type', 'title', 'body', 'read', 'emailDeliveryStatus', 'emailError', 'relatedResourceId', 'createdAt'])
+        && isValidId(data.recipientUid)
+        && isOptionalString(data, 'recipientEmail', 254)
+        && data.type in ['registration_submitted', 'registration_under_review', 'additional_info_required', 'registration_approved', 'registration_rejected', 'account_activated', 'invitation_received', 'exam_reminder', 'system']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 1500
+        && data.read is bool
+        && data.emailDeliveryStatus in ['sent', 'failed', 'skipped_unconfigured']
+        && isOptionalString(data, 'emailError', 400)
+        && isOptionalId(data, 'relatedResourceId')
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSchool(data) {
+      return data.keys().hasAll(['name', 'academicYear', 'ownerUid', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'academicYear', 'ownerUid', 'status', 'statusReason', 'reviewedByUid', 'planTier', 'pedagogicalMode', 'schoolType', 'country', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 160
+        && data.academicYear is string && data.academicYear.size() >= 4 && data.academicYear.size() <= 20
+        && isValidId(data.ownerUid)
+        && data.status in ['pending_approval', 'active', 'suspended', 'rejected', 'archived']
+        && isOptionalString(data, 'statusReason', 300)
+        && isOptionalId(data, 'reviewedByUid')
+        && (!('planTier' in data) || data.planTier == null || data.planTier in ['free', 'standard', 'enterprise'])
+        && (!('pedagogicalMode' in data) || data.pedagogicalMode == null || data.pedagogicalMode in ['school_classic', 'university_lmd', 'mixed'])
+        && (!('schoolType' in data) || data.schoolType == null || data.schoolType in ['primary', 'middle_school', 'high_school', 'university', 'training_institute', 'other'])
+        && isOptionalString(data, 'country', 80)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSchoolMember(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'assignedClassIds', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'role', 'assignedClassIds', 'claimInviteId', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['school_admin', 'staff', 'teacher']
+        && data.assignedClassIds is list && data.assignedClassIds.size() <= 50
+        && (data.assignedClassIds.size() == 0 || isValidId(data.assignedClassIds[0]))
+        && isOptionalId(data, 'claimInviteId')
+        && data.status in ['active', 'suspended']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSchoolClass(data) {
+      return data.keys().hasAll(['name', 'level', 'academicYear', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'level', 'academicYear', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.level is string && data.level.size() >= 1 && data.level.size() <= 60
+        && data.academicYear is string && data.academicYear.size() >= 4 && data.academicYear.size() <= 20
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSchoolPeriodTemplate(data) {
+      return data.keys().hasAll(['name', 'startDate', 'endDate', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'startDate', 'endDate', 'goal', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.startDate is string && data.startDate.size() >= 8 && data.startDate.size() <= 40
+        && data.endDate is string && data.endDate.size() >= 8 && data.endDate.size() <= 40
+        && isOptionalNumberInRange(data, 'goal', 0, 20)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSchoolSubjectTemplate(data) {
+      return data.keys().hasAll(['name', 'coefficient', 'color', 'goal', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'coefficient', 'color', 'goal', 'icon', 'subjectKind', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && isNumberInRange(data.coefficient, 0.25, 30)
+        && data.color is string && data.color.size() == 7 && data.color.matches('^#[0-9a-fA-F]{6}$')
+        && isNumberInRange(data.goal, 0, 20)
+        && isOptionalString(data, 'icon', 40)
+        && (!('subjectKind' in data) || data.subjectKind == null || data.subjectKind in ['simple', 'composite'])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFamily(data) {
+      return data.keys().hasAll(['name', 'primaryParentUid', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'primaryParentUid', 'status', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && isValidId(data.primaryParentUid)
+        && data.status in ['active', 'archived']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFamilyMember(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'status', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'role', 'status', 'createdAt'])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['parent_owner', 'co_parent']
+        && data.status in ['active', 'revoked']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFamilyStudentLink(data) {
+      return data.keys().hasAll(['parentUid', 'profileId', 'accessMode', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['parentUid', 'profileId', 'familyId', 'schoolId', 'accessMode', 'claimInviteId', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.parentUid)
+        && isValidId(data.profileId)
+        && isOptionalId(data, 'familyId')
+        && isOptionalId(data, 'schoolId')
+        && data.accessMode in ['manage', 'read_only']
+        && isOptionalId(data, 'claimInviteId')
+        && data.status in ['active', 'revoked']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFamilySchoolLink(data) {
+      return data.keys().hasAll(['schoolId', 'profileId', 'parentLabel', 'status', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['schoolId', 'profileId', 'parentLabel', 'parentUid', 'claimInviteId', 'status', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.schoolId)
+        && isValidId(data.profileId)
+        && data.parentLabel is string && data.parentLabel.size() >= 1 && data.parentLabel.size() <= 120
+        && isOptionalId(data, 'parentUid')
+        && isOptionalId(data, 'claimInviteId')
+        && data.status in ['pending', 'active', 'revoked']
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInvitation(data) {
+      return data.keys().hasAll(['targetType', 'roleToGrant', 'status', 'usedCount', 'expiresAt', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['targetType', 'schoolId', 'schoolName', 'familyId', 'profileId', 'profileLabel', 'roleToGrant', 'targetEmail', 'tokenHash', 'inviterName', 'status', 'usedCount', 'claimedByUid', 'expiresAt', 'claimedAt', 'revokedAt', 'replacedByInviteId', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.targetType in ['school_parent', 'school_student', 'family_student', 'school_staff']
+        && isOptionalId(data, 'schoolId')
+        && isOptionalString(data, 'schoolName', 160)
+        && isOptionalId(data, 'familyId')
+        && isOptionalId(data, 'profileId')
+        && isOptionalString(data, 'profileLabel', 160)
+        && data.roleToGrant in ['school_admin', 'staff', 'teacher', 'parent_affiliated', 'student_affiliated']
+        && isOptionalString(data, 'targetEmail', 254)
+        && isOptionalId(data, 'tokenHash')
+        && isOptionalString(data, 'inviterName', 120)
+        && data.status in ['pending', 'claimed', 'revoked']
+        && isNumberInRange(data.usedCount, 0, 1)
+        && isOptionalId(data, 'claimedByUid')
+        && data.expiresAt is timestamp
+        && (!('claimedAt' in data) || data.claimedAt == null || data.claimedAt is timestamp)
+        && (!('revokedAt' in data) || data.revokedAt == null || data.revokedAt is timestamp)
+        && isOptionalId(data, 'replacedByInviteId')
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInviteTokenIndex(data) {
+      return data.keys().hasAll(['inviteId', 'createdByUid', 'expiresAt', 'createdAt'])
+        && data.keys().hasOnly(['inviteId', 'schoolId', 'familyId', 'targetEmail', 'createdByUid', 'expiresAt', 'createdAt'])
+        && isValidId(data.inviteId)
+        && isOptionalId(data, 'schoolId')
+        && isOptionalId(data, 'familyId')
+        && isOptionalString(data, 'targetEmail', 254)
+        && isValidId(data.createdByUid)
+        && data.expiresAt is timestamp
+        && data.createdAt is timestamp;
+    }
+
+    function isValidInviteAttempt(data) {
+      return data.keys().hasAll(['uid', 'failedCount', 'windowStartMs', 'blockedUntilMs', 'lastAttemptAt'])
+        && data.keys().hasOnly(['uid', 'failedCount', 'windowStartMs', 'blockedUntilMs', 'lastAttemptAt'])
+        && isValidId(data.uid)
+        && isNumberInRange(data.failedCount, 0, 1000)
+        && isNumberInRange(data.windowStartMs, 0, 9999999999999)
+        && isNumberInRange(data.blockedUntilMs, 0, 9999999999999)
+        && data.lastAttemptAt is timestamp;
+    }
+
+    function isValidPlatformAdmin(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'permissions', 'status', 'assignedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'permissions', 'scopeNotes', 'status', 'assignedByUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['platform_admin', 'platform_support']
+        && data.permissions is list && data.permissions.size() <= 8
+        && data.permissions.hasOnly(['view_schools', 'manage_schools', 'view_users', 'manage_users', 'view_statistics', 'manage_support', 'manage_announcements', 'manage_global_settings'])
+        && isOptionalString(data, 'scopeNotes', 300)
+        && data.status in ['active', 'revoked']
+        && isValidId(data.assignedByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlatformGlobalConfig(data) {
+      return data.keys().hasAll(['platformName', 'tagline', 'brandColor', 'availableLanguages', 'requireSchoolApproval', 'allowAutonomousRegistration', 'enableFutureSubscriptionsModule', 'maintenanceMode', 'maintenanceMessage', 'platformVersion', 'updatedByUid', 'updatedAt'])
+        && data.keys().hasOnly(['platformName', 'tagline', 'brandColor', 'logoMarkUrl', 'availableLanguages', 'requireSchoolApproval', 'allowAutonomousRegistration', 'enableFutureSubscriptionsModule', 'maintenanceMode', 'maintenanceMessage', 'platformVersion', 'registrationContactEmail', 'registrationDocumentRules', 'defaultRetakeRule', 'maxDocumentSizeMB', 'maxRegistrationUploadSizeMB', 'allowedDocumentTypes', 'maxDocumentsPerRequest', 'invitationValidityHours', 'tempDocumentRetentionHours', 'updatedByUid', 'updatedAt'])
+        && data.platformName is string && data.platformName.size() >= 1 && data.platformName.size() <= 80
+        && data.tagline is string && data.tagline.size() >= 1 && data.tagline.size() <= 200
+        && data.brandColor is string && data.brandColor.size() == 7 && data.brandColor.matches('^#[0-9a-fA-F]{6}$')
+        && isOptionalString(data, 'logoMarkUrl', 500)
+        && data.availableLanguages is list && data.availableLanguages.size() >= 1 && data.availableLanguages.size() <= 2 && data.availableLanguages.hasOnly(['fr', 'en'])
+        && data.requireSchoolApproval is bool
+        && data.allowAutonomousRegistration is bool
+        && data.enableFutureSubscriptionsModule is bool
+        && data.maintenanceMode is bool
+        && data.maintenanceMessage is string && data.maintenanceMessage.size() <= 500
+        && data.platformVersion is string && data.platformVersion.size() >= 1 && data.platformVersion.size() <= 40
+        && isOptionalString(data, 'registrationContactEmail', 254)
+        && (!('registrationDocumentRules' in data) || data.registrationDocumentRules == null || (data.registrationDocumentRules is list && data.registrationDocumentRules.size() <= 50))
+        && (!('defaultRetakeRule' in data) || data.defaultRetakeRule == null || data.defaultRetakeRule in ['keep_best', 'replace_with_retake', 'cap_at_pass'])
+        && isOptionalNumberInRange(data, 'maxDocumentSizeMB', 1, 50)
+        && isOptionalNumberInRange(data, 'maxRegistrationUploadSizeMB', 5, 500)
+        && (!('allowedDocumentTypes' in data) || data.allowedDocumentTypes == null || (data.allowedDocumentTypes is list && data.allowedDocumentTypes.size() >= 1 && data.allowedDocumentTypes.size() <= 12))
+        && isOptionalNumberInRange(data, 'maxDocumentsPerRequest', 1, 50)
+        && isOptionalNumberInRange(data, 'invitationValidityHours', 1, 8760)
+        && isOptionalNumberInRange(data, 'tempDocumentRetentionHours', 1, 720)
+        && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRootOwnerLock(data) {
+      return data.keys().hasAll(['ownerUid', 'email', 'createdAt'])
+        && data.keys().hasOnly(['ownerUid', 'email', 'createdAt'])
+        && isValidId(data.ownerUid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSystemAnnouncement(data) {
+      return data.keys().hasAll(['title', 'message', 'audience', 'severity', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'message', 'audience', 'severity', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 1000
+        && data.audience in ['all', 'schools', 'parents', 'students']
+        && data.severity in ['info', 'warning', 'maintenance']
+        && data.active is bool
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSupportTicket(data) {
+      return data.keys().hasAll(['authorUid', 'authorDisplayName', 'profileContext', 'subject', 'description', 'status', 'priority', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['authorUid', 'authorDisplayName', 'authorEmail', 'profileContext', 'subject', 'description', 'status', 'priority', 'assignedToUid', 'assignedToName', 'createdAt', 'updatedAt'])
+        && isValidId(data.authorUid)
+        && data.authorDisplayName is string && data.authorDisplayName.size() >= 1 && data.authorDisplayName.size() <= 120
+        && isOptionalString(data, 'authorEmail', 254)
+        && data.profileContext in ['school', 'family', 'student', 'platform']
+        && data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 160
+        && data.description is string && data.description.size() >= 5 && data.description.size() <= 2000
+        && data.status in ['open', 'in_progress', 'resolved', 'closed']
+        && data.priority in ['low', 'normal', 'high', 'urgent']
+        && isOptionalId(data, 'assignedToUid')
+        && isOptionalString(data, 'assignedToName', 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSupportMessage(data) {
+      return data.keys().hasAll(['senderUid', 'senderName', 'senderRole', 'body', 'createdAt'])
+        && data.keys().hasOnly(['senderUid', 'senderName', 'senderRole', 'body', 'createdAt'])
+        && isValidId(data.senderUid)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 120
+        && data.senderRole in ['user', 'support', 'admin']
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 2000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSupportSession(data) {
+      return data.keys().hasAll(['actorUid', 'actorName', 'targetUid', 'targetName', 'reason', 'mode', 'status', 'expiresAt', 'createdAt'])
+        && data.keys().hasOnly(['actorUid', 'actorName', 'targetUid', 'targetName', 'ticketId', 'reason', 'mode', 'status', 'expiresAt', 'revokedAt', 'createdAt'])
+        && isValidId(data.actorUid)
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120
+        && isValidId(data.targetUid)
+        && data.targetName is string && data.targetName.size() >= 1 && data.targetName.size() <= 120
+        && isOptionalId(data, 'ticketId')
+        && data.reason is string && data.reason.size() >= 5 && data.reason.size() <= 400
+        && data.mode == 'read_only'
+        && data.status in ['active', 'revoked', 'expired']
+        && data.expiresAt is timestamp
+        && (!('revokedAt' in data) || data.revokedAt == null || data.revokedAt is timestamp)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSupportGrant(data) {
+      return data.keys().hasAll(['sessionId', 'actorUid', 'targetUid', 'mode', 'status', 'expiresAt', 'updatedAt'])
+        && data.keys().hasOnly(['sessionId', 'actorUid', 'targetUid', 'mode', 'status', 'expiresAt', 'updatedAt'])
+        && isValidId(data.sessionId)
+        && isValidId(data.actorUid)
+        && isValidId(data.targetUid)
+        && data.mode == 'read_only'
+        && data.status in ['active', 'revoked']
+        && data.expiresAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actorUid', 'actorRole', 'action', 'resourceType', 'resourceId', 'result', 'createdAt'])
+        && data.keys().hasOnly(['actorUid', 'actorRole', 'action', 'resourceType', 'resourceId', 'reason', 'result', 'details', 'createdAt'])
+        && isValidId(data.actorUid)
+        && data.actorRole is string && data.actorRole.size() >= 1 && data.actorRole.size() <= 60
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 100
+        && data.resourceType is string && data.resourceType.size() >= 2 && data.resourceType.size() <= 80
+        && data.resourceId is string && data.resourceId.size() >= 1 && data.resourceId.size() <= 128
+        && isOptionalString(data, 'reason', 400)
+        && data.result in ['success', 'denied', 'error']
+        && isOptionalString(data, 'details', 600)
+        && data.createdAt is timestamp;
+    }
+
+    // =========================================================================
+    // CONNECTIVITY PROBE
+    // =========================================================================
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    // =========================================================================
+    // PLATFORM SUPER ADMIN GOVERNANCE, CONFIG & AUDIT
+    // =========================================================================
+    match /platformAdmins/{adminUid} {
+      allow get: if isValidId(adminUid) && (
+        isRootOwner() ||
+        isOwner(adminUid) ||
+        hasPlatformPermission('view_users')
+      );
+      allow list: if isRootOwner() || hasPlatformPermission('view_users');
+      allow create: if isValidId(adminUid)
+        && isRootOwner()
+        && adminUid != request.auth.uid
+        && isValidPlatformAdmin(incoming())
+        && incoming().uid == adminUid
+        && incoming().assignedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(adminUid)
+        && isRootOwner()
+        && adminUid != request.auth.uid
+        && isValidPlatformAdmin(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().assignedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'role', 'permissions', 'scopeNotes', 'status', 'assignedByUid', 'updatedAt']);
+      allow delete: if isValidId(adminUid) && isRootOwner() && adminUid != request.auth.uid;
+    }
+
+    match /platformConfig/{configId} {
+      allow get: if isValidId(configId) && (
+        configId == 'global' ||
+        (configId == 'rootLock' && isVerifiedUser())
+      );
+      allow create: if isValidId(configId) && (
+        (configId == 'rootLock'
+          && isRootOwner()
+          && isValidRootOwnerLock(incoming())
+          && incoming().ownerUid == request.auth.uid
+          && incoming().email == request.auth.token.email
+          && incoming().createdAt == request.time) ||
+        (configId == 'global'
+          && hasPlatformPermission('manage_global_settings')
+          && isValidPlatformGlobalConfig(incoming())
+          && incoming().updatedByUid == request.auth.uid
+          && incoming().updatedAt == request.time)
+      );
+      allow update: if isValidId(configId)
+        && configId == 'global'
+        && hasPlatformPermission('manage_global_settings')
+        && isValidPlatformGlobalConfig(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /announcements/{announcementId} {
+      allow get: if isValidId(announcementId) && (
+        isVerifiedUser() ||
+        hasPlatformPermission('manage_announcements')
+      );
+      allow list: if isVerifiedUser() || hasPlatformPermission('manage_announcements');
+      allow create: if isValidId(announcementId)
+        && hasPlatformPermission('manage_announcements')
+        && isValidSystemAnnouncement(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(announcementId)
+        && hasPlatformPermission('manage_announcements')
+        && isValidSystemAnnouncement(incoming())
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'message', 'audience', 'severity', 'active', 'updatedAt']);
+      allow delete: if isValidId(announcementId) && hasPlatformPermission('manage_announcements');
+    }
+
+    // =========================================================================
+    // PRE-REGISTRATIONS & NOTIFICATIONS (PARTIE 1)
+    // =========================================================================
+    match /registrationRequests/{requestId} {
+      allow get: if isValidId(requestId) && isVerifiedUser() && (
+        existing().applicantUid == request.auth.uid ||
+        hasPlatformPermission('view_users') ||
+        hasPlatformPermission('manage_users') ||
+        hasPlatformPermission('view_schools') ||
+        hasPlatformPermission('manage_schools')
+      );
+      allow list: if isVerifiedUser() && (
+        existing().applicantUid == request.auth.uid ||
+        hasPlatformPermission('view_users') ||
+        hasPlatformPermission('manage_users') ||
+        hasPlatformPermission('view_schools') ||
+        hasPlatformPermission('manage_schools')
+      );
+      allow create: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidRegistrationRequest(incoming())
+        && incoming().applicantUid == request.auth.uid
+        && incoming().status == 'PENDING'
+        && incoming().emailVerified == true
+        && incoming().termsAccepted == true
+        && (!('reviewedByUid' in incoming()) || incoming().reviewedByUid == null)
+        && (!('rejectionReason' in incoming()) || incoming().rejectionReason == null)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidRegistrationRequest(incoming())
+        && incoming().referenceCode == existing().referenceCode
+        && incoming().applicantUid == existing().applicantUid
+        && incoming().profileType == existing().profileType
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Applicant completes missing details/documents when ADDITIONAL_INFO_REQUIRED
+          (existing().applicantUid == request.auth.uid
+            && existing().status == 'ADDITIONAL_INFO_REQUIRED'
+            && incoming().status == 'PENDING'
+            && hasSameOptionalField('reviewedByUid')
+            && hasSameOptionalField('rejectionReason')
+            && hasSameOptionalField('generatedInviteCode')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['studentPayload', 'parentPayload', 'schoolPayload', 'attachments', 'decisionHistory', 'status', 'updatedAt'])) ||
+          // Platform operator reviews, requests info, approves, or rejects (reason required on reject)
+          ((hasPlatformPermission('manage_users') || hasPlatformPermission('manage_schools'))
+            && (incoming().status != 'REJECTED' || ('rejectionReason' in incoming() && incoming().rejectionReason is string && incoming().rejectionReason.size() >= 3))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminComments', 'decisionHistory', 'additionalInfoPrompt', 'rejectionReason', 'reviewedByUid', 'generatedInviteCode', 'activatedResources', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isVerifiedUser() && (
+        existing().recipientUid == request.auth.uid ||
+        hasPlatformPermission('view_users') ||
+        hasPlatformPermission('manage_users')
+      );
+      allow list: if isVerifiedUser() && (
+        existing().recipientUid == request.auth.uid ||
+        hasPlatformPermission('view_users') ||
+        hasPlatformPermission('manage_users')
+      );
+      allow create: if isValidId(notificationId)
+        && isVerifiedUser()
+        && isValidPlatformNotification(incoming())
+        && incoming().createdAt == request.time
+        && (
+          incoming().recipientUid == request.auth.uid ||
+          hasPlatformPermission('manage_users') ||
+          hasPlatformPermission('manage_schools')
+        );
+      allow update: if isValidId(notificationId)
+        && isVerifiedUser()
+        && existing().recipientUid == request.auth.uid
+        && isValidPlatformNotification(incoming())
+        && incoming().recipientUid == existing().recipientUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isValidId(notificationId) && isVerifiedUser() && existing().recipientUid == request.auth.uid;
+    }
+
+    match /supportTickets/{ticketId} {
+      allow get: if isValidId(ticketId) && isVerifiedUser() && (
+        existing().authorUid == request.auth.uid ||
+        hasPlatformPermission('manage_support') ||
+        isPlatformSupport()
+      );
+      allow list: if isVerifiedUser() && (
+        existing().authorUid == request.auth.uid ||
+        hasPlatformPermission('manage_support') ||
+        isPlatformSupport()
+      );
+      allow create: if isValidId(ticketId)
+        && isVerifiedUser()
+        && isValidSupportTicket(incoming())
+        && incoming().authorUid == request.auth.uid
+        && incoming().status == 'open'
+        && (!('assignedToUid' in incoming()) || incoming().assignedToUid == null)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(ticketId)
+        && isVerifiedUser()
+        && isValidSupportTicket(incoming())
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (hasPlatformPermission('manage_support') || isPlatformSupport())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'priority', 'assignedToUid', 'assignedToName', 'updatedAt'])
+          ||
+          (existing().authorUid == request.auth.uid
+            && incoming().status in ['open', 'closed']
+            && hasSameOptionalField('assignedToUid')
+            && hasSameOptionalField('assignedToName')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow get: if isValidId(ticketId) && isValidId(messageId) && isVerifiedUser() && (
+          get(/databases/$(database)/documents/supportTickets/$(ticketId)).data.authorUid == request.auth.uid ||
+          hasPlatformPermission('manage_support') ||
+          isPlatformSupport()
+        );
+        allow list: if isValidId(ticketId) && isVerifiedUser() && (
+          get(/databases/$(database)/documents/supportTickets/$(ticketId)).data.authorUid == request.auth.uid ||
+          hasPlatformPermission('manage_support') ||
+          isPlatformSupport()
+        );
+        allow create: if isValidId(ticketId) && isValidId(messageId)
+          && isVerifiedUser()
+          && isValidSupportMessage(incoming())
+          && incoming().senderUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && (
+            (get(/databases/$(database)/documents/supportTickets/$(ticketId)).data.authorUid == request.auth.uid
+              && incoming().senderRole == 'user') ||
+            ((hasPlatformPermission('manage_support') || isPlatformSupport())
+              && incoming().senderRole in ['support', 'admin'])
+          );
+        allow update, delete: if false;
+      }
+    }
+
+    match /supportSessions/{sessionId} {
+      allow get: if isValidId(sessionId) && isVerifiedUser() && (
+        existing().targetUid == request.auth.uid ||
+        existing().actorUid == request.auth.uid ||
+        hasPlatformPermission('manage_support') ||
+        isPlatformSupport()
+      );
+      allow list: if isVerifiedUser() && (
+        existing().targetUid == request.auth.uid ||
+        existing().actorUid == request.auth.uid ||
+        hasPlatformPermission('manage_support') ||
+        isPlatformSupport()
+      );
+      allow create: if isValidId(sessionId)
+        && (hasPlatformPermission('manage_support') || isPlatformSupport())
+        && isValidSupportSession(incoming())
+        && incoming().actorUid == request.auth.uid
+        && incoming().mode == 'read_only'
+        && incoming().status == 'active'
+        && incoming().expiresAt > request.time
+        && incoming().expiresAt <= request.time + duration.value(3600, 's')
+        && (isRootOwner() || (('ticketId' in incoming()) && incoming().ticketId != null))
+        && incoming().createdAt == request.time
+        && existsAfter(supportGrantPath(request.auth.uid, incoming().targetUid));
+      allow update: if isValidId(sessionId)
+        && isVerifiedUser()
+        && isValidSupportSession(incoming())
+        && incoming().actorUid == existing().actorUid
+        && incoming().targetUid == existing().targetUid
+        && incoming().mode == existing().mode
+        && incoming().createdAt == existing().createdAt
+        && incoming().status in ['revoked', 'expired']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'revokedAt'])
+        && (
+          existing().targetUid == request.auth.uid ||
+          existing().actorUid == request.auth.uid ||
+          hasPlatformPermission('manage_support')
+        );
+      allow delete: if false;
+    }
+
+    match /supportGrants/{grantId} {
+      allow get: if isValidId(grantId) && isVerifiedUser() && (
+        existing().targetUid == request.auth.uid ||
+        existing().actorUid == request.auth.uid ||
+        hasPlatformPermission('manage_support')
+      );
+      allow list: if isVerifiedUser() && (
+        existing().targetUid == request.auth.uid ||
+        existing().actorUid == request.auth.uid ||
+        hasPlatformPermission('manage_support')
+      );
+      allow create: if isValidId(grantId)
+        && (hasPlatformPermission('manage_support') || isPlatformSupport())
+        && isValidSupportGrant(incoming())
+        && grantId == (incoming().actorUid + '_' + incoming().targetUid)
+        && incoming().actorUid == request.auth.uid
+        && incoming().mode == 'read_only'
+        && incoming().status == 'active'
+        && incoming().expiresAt > request.time
+        && incoming().expiresAt <= request.time + duration.value(3600, 's')
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(grantId)
+        && isVerifiedUser()
+        && isValidSupportGrant(incoming())
+        && incoming().sessionId == existing().sessionId
+        && incoming().actorUid == existing().actorUid
+        && incoming().targetUid == existing().targetUid
+        && incoming().mode == existing().mode
+        && incoming().status == 'revoked'
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && (
+          existing().targetUid == request.auth.uid ||
+          existing().actorUid == request.auth.uid ||
+          hasPlatformPermission('manage_support')
+        );
+      allow delete: if false;
+    }
+
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && (isRootOwner() || hasPlatformPermission('view_statistics') || hasPlatformPermission('manage_support'));
+      allow list: if isRootOwner() || hasPlatformPermission('view_statistics') || hasPlatformPermission('manage_support');
+      allow create: if isValidId(logId)
+        && isAnyPlatformOperator()
+        && isValidAuditLog(incoming())
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // ACCOUNTS & ISOLATED PII
+    // =========================================================================
+    match /accounts/{uid} {
+      allow get: if isValidId(uid) && (
+        isOwner(uid) ||
+        hasPlatformPermission('view_users') ||
+        hasPlatformPermission('manage_users') ||
+        hasActiveSupportGrant(uid)
+      );
+      allow list: if hasPlatformPermission('view_users')
+        || hasPlatformPermission('manage_users')
+        || hasPlatformPermission('view_statistics');
+      allow create: if isValidId(uid)
+        && isValidAccount(incoming())
+        && incoming().uid == uid
+        && (!('suspensionReason' in incoming()) || incoming().suspensionReason == null)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          // Root owner or existing platform operator initializes an active account
+          ((isRootOwner() || exists(platformAdminPath(uid)))
+            && isOwner(uid)
+            && (!('accountStatus' in incoming()) || incoming().accountStatus == 'active')) ||
+          // New public user account starts locked in pending_validation until Super Admin approval
+          (isOwner(uid)
+            && ('accountStatus' in incoming())
+            && incoming().accountStatus == 'pending_validation') ||
+          // Operator provisions account during approval
+          hasPlatformPermission('manage_users')
+        );
+      allow update: if isValidId(uid)
+        && isVerifiedUser()
+        && isValidAccount(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Active user self-service preference update (cannot change accountStatus or suspensionReason)
+          (isOwner(uid)
+            && isActiveAccount()
+            && hasSameOptionalField('accountStatus')
+            && hasSameOptionalField('suspensionReason')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'preferredLanguage', 'theme', 'onboardingComplete', 'hasMigratedLocal', 'primarySpaceHint', 'activeRegistrationRequestId', 'updatedAt'])) ||
+          // Pending validation applicant may link their submitted registrationRequestId or update UI language/theme
+          (isOwner(uid)
+            && hasSameOptionalField('accountStatus')
+            && hasSameOptionalField('suspensionReason')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['preferredLanguage', 'theme', 'primarySpaceHint', 'activeRegistrationRequestId', 'updatedAt'])) ||
+          // Pending validation user with NO unapproved registration dossier activates account atomically via valid invitation claim
+          (isOwner(uid)
+            && existing().accountStatus == 'pending_validation'
+            && (!('activeRegistrationRequestId' in existing()) || existing().activeRegistrationRequestId == null)
+            && ('accountStatus' in incoming()) && incoming().accountStatus == 'active'
+            && hasSameOptionalField('suspensionReason')
+            && ('lastClaimedInviteId' in incoming()) && incoming().lastClaimedInviteId != null
+            && isValidAnyClaimTransition(incoming().lastClaimedInviteId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['accountStatus', 'onboardingComplete', 'primarySpaceHint', 'lastClaimedInviteId', 'updatedAt'])) ||
+          // Super Admin or delegated manage_users activation / suspension / reactivation (cannot suspend root_owner)
+          (hasPlatformPermission('manage_users')
+            && (!exists(rootLockPath()) || uid != get(rootLockPath()).data.ownerUid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['accountStatus', 'suspensionReason', 'onboardingComplete', 'primarySpaceHint', 'activeRegistrationRequestId', 'updatedAt']))
+        );
+
+      match /private/{docId} {
+        allow get: if isValidId(uid) && docId == 'pii' && (
+          isOwner(uid) ||
+          hasPlatformPermission('view_users') ||
+          hasPlatformPermission('manage_users') ||
+          hasActiveSupportGrant(uid)
+        );
+        allow create: if isValidId(uid)
+          && docId == 'pii'
+          && isOwner(uid)
+          && isValidAccountPrivatePii(incoming())
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid)
+          && docId == 'pii'
+          && isOwner(uid)
+          && isValidAccountPrivatePii(incoming())
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'consentStatus', 'updatedAt']);
+      }
+
+      match /schoolLinks/{schoolId} {
+        allow get: if isValidId(uid) && isValidId(schoolId) && (
+          isOwner(uid) ||
+          hasPlatformPermission('view_users') ||
+          hasPlatformPermission('manage_users') ||
+          hasActiveSupportGrant(uid)
+        );
+        allow list: if isValidId(uid) && (
+          isOwner(uid) ||
+          hasPlatformPermission('view_users') ||
+          hasPlatformPermission('manage_users') ||
+          hasActiveSupportGrant(uid)
+        );
+        allow create: if isValidId(uid)
+          && isValidId(schoolId)
+          && isValidAccountSchoolLink(incoming())
+          && incoming().schoolId == schoolId
+          && incoming().createdAt == request.time
+          && (
+            (isOwner(uid)
+              && (isActiveAccount() || (isAccountEligibleForInviteClaim() && getAfter(accountPath(uid)).data.accountStatus == 'active'))
+              && existsAfter(schoolMemberPath(schoolId, uid))) ||
+            hasPlatformPermission('manage_users') ||
+            hasPlatformPermission('manage_schools')
+          );
+        allow delete: if isValidId(uid) && isValidId(schoolId) && (
+          isOwner(uid) ||
+          isSchoolAdmin(schoolId) ||
+          hasPlatformPermission('manage_users')
+        );
+      }
+
+      match /familyLinks/{familyId} {
+        allow get: if isValidId(uid) && isValidId(familyId) && (
+          isOwner(uid) ||
+          hasPlatformPermission('view_users') ||
+          hasPlatformPermission('manage_users') ||
+          hasActiveSupportGrant(uid)
+        );
+        allow list: if isValidId(uid) && (
+          isOwner(uid) ||
+          hasPlatformPermission('view_users') ||
+          hasPlatformPermission('manage_users') ||
+          hasActiveSupportGrant(uid)
+        );
+        allow create: if isValidId(uid)
+          && isValidId(familyId)
+          && isValidAccountFamilyLink(incoming())
+          && incoming().familyId == familyId
+          && incoming().createdAt == request.time
+          && (
+            (isOwner(uid)
+              && isActiveAccount()
+              && existsAfter(familyMemberPath(familyId, uid))) ||
+            hasPlatformPermission('manage_users')
+          );
+        allow delete: if isValidId(uid) && isValidId(familyId) && (
+          isOwner(uid) ||
+          isFamilyOwner(familyId) ||
+          hasPlatformPermission('manage_users')
+        );
+      }
+    }
+
+    // =========================================================================
+    // ACADEMIC PROFILES & SUBCOLLECTIONS
+    // =========================================================================
+    match /academicProfiles/{profileId} {
+      allow get: if isValidId(profileId) && canReadProfileData(profileId, existing());
+      allow list: if isVerifiedUser() && (
+        ('studentAccountUid' in existing() && existing().studentAccountUid == request.auth.uid) ||
+        (existing().managementOwnerType == 'student' && existing().managementOwnerId == request.auth.uid) ||
+        (existing().managementOwnerType == 'family' && isFamilyMember(existing().managementOwnerId)) ||
+        ('schoolId' in existing() && existing().schoolId != null && isSchoolMember(existing().schoolId)) ||
+        hasPlatformPermission('view_users') ||
+        hasPlatformPermission('manage_users') ||
+        hasPlatformPermission('view_statistics') ||
+        ('studentAccountUid' in existing() && existing().studentAccountUid != null && hasActiveSupportGrant(existing().studentAccountUid)) ||
+        ('createdByUid' in existing() && hasActiveSupportGrant(existing().createdByUid))
+      );
+
+      allow create: if isValidId(profileId)
+        && isValidAcademicProfile(incoming())
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isActiveAccount()
+            && incoming().createdByUid == request.auth.uid
+            && (
+              (incoming().managementOwnerType == 'student'
+                && incoming().managementOwnerId == request.auth.uid
+                && ('studentAccountUid' in incoming()) && incoming().studentAccountUid == request.auth.uid
+                && (!('schoolId' in incoming()) || incoming().schoolId == null)) ||
+              (incoming().managementOwnerType == 'family'
+                && isFamilyOwner(incoming().managementOwnerId)
+                && (!('schoolId' in incoming()) || incoming().schoolId == null)
+                && existsAfter(familyStudentLinkPath(request.auth.uid, profileId))) ||
+              (incoming().managementOwnerType == 'school'
+                && ('schoolId' in incoming()) && incoming().schoolId == incoming().managementOwnerId
+                && isSchoolActive(incoming().schoolId)
+                && isSchoolAdminOrStaff(incoming().schoolId))
+            )) ||
+          hasPlatformPermission('manage_users')
+        );
+
+      allow update: if isValidId(profileId)
+        && isVerifiedUser()
+        && isValidAcademicProfile(incoming())
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Owner edits student metadata
+          (isActiveAccount()
+            && canWriteOfficialProfileData(profileId)
+            && incoming().managementOwnerType == existing().managementOwnerType
+            && incoming().managementOwnerId == existing().managementOwnerId
+            && hasSameOptionalField('studentAccountUid')
+            && hasSameOptionalField('schoolId')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['firstName', 'lastName', 'classId', 'className', 'pedagogicalMode', 'status', 'updatedAt'])) ||
+          // Action 2: Student claims their unlinked profile via school_student or family_student invitation
+          ((!('studentAccountUid' in existing()) || existing().studentAccountUid == null)
+            && ('studentAccountUid' in incoming()) && incoming().studentAccountUid == request.auth.uid
+            && incoming().managementOwnerType == existing().managementOwnerType
+            && incoming().managementOwnerId == existing().managementOwnerId
+            && hasSameOptionalField('schoolId')
+            && ('claimInviteId' in incoming())
+            && isActiveOrActivatingViaInvite(incoming().claimInviteId)
+            && (isValidClaimTransition(incoming().claimInviteId, 'school_student')
+              || isValidClaimTransition(incoming().claimInviteId, 'family_student'))
+            && get(invitePath(incoming().claimInviteId)).data.profileId == profileId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['studentAccountUid', 'claimInviteId', 'updatedAt'])) ||
+          // Action 3: Autonomous student transfers managementOwner to family or school via invitation
+          (existing().managementOwnerType == 'student'
+            && existing().managementOwnerId == request.auth.uid
+            && ('studentAccountUid' in incoming()) && incoming().studentAccountUid == request.auth.uid
+            && incoming().managementOwnerType in ['family', 'school']
+            && ('claimInviteId' in incoming())
+            && isActiveOrActivatingViaInvite(incoming().claimInviteId)
+            && ((incoming().managementOwnerType == 'school'
+                && isValidClaimTransition(incoming().claimInviteId, 'school_student')
+                && ('schoolId' in incoming())
+                && incoming().schoolId == get(invitePath(incoming().claimInviteId)).data.schoolId
+                && incoming().managementOwnerId == incoming().schoolId)
+              || (incoming().managementOwnerType == 'family'
+                && isValidClaimTransition(incoming().claimInviteId, 'family_student')
+                && incoming().managementOwnerId == get(invitePath(incoming().claimInviteId)).data.familyId))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['managementOwnerType', 'managementOwnerId', 'schoolId', 'claimInviteId', 'updatedAt'])) ||
+          // Action 4: Super Admin or delegated manage_users affiliation repair (never alters grades)
+          (hasPlatformPermission('manage_users')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['managementOwnerType', 'managementOwnerId', 'studentAccountUid', 'schoolId', 'classId', 'className', 'pedagogicalMode', 'status', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(profileId) && canWriteOfficialProfileData(profileId);
+
+      // Subcollection: Academic Years
+      match /academicYears/{yearId} {
+        allow get: if isValidId(profileId) && isValidId(yearId) && canReadProfileById(profileId);
+        allow list: if isValidId(profileId) && canReadProfileById(profileId);
+        allow create: if isValidId(profileId) && isValidId(yearId)
+          && canWriteOfficialProfileData(profileId)
+          && isValidAcademicYearRecord(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(profileId) && isValidId(yearId)
+          && canWriteOfficialProfileData(profileId)
+          && isValidAcademicYearRecord(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'startDate', 'endDate', 'pedagogicalMode', 'updatedAt']);
+        allow delete: if isValidId(profileId) && isValidId(yearId) && canWriteOfficialProfileData(profileId);
+      }
+
+      // Subcollection: Periods (Detailed & Summary Historical)
+      match /periods/{periodId} {
+        allow get: if isValidId(profileId) && isValidId(periodId) && canReadProfileById(profileId);
+        allow list: if isValidId(profileId) && canReadProfileById(profileId);
+        allow create: if isValidId(profileId) && isValidId(periodId)
+          && canWriteOfficialProfileData(profileId)
+          && isValidPeriod(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(profileId) && isValidId(periodId)
+          && canWriteOfficialProfileData(profileId)
+          && isValidPeriod(incoming())
+          && incoming().originType == existing().originType
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'startDate', 'endDate', 'goal', 'isArchived', 'academicYearId', 'academicYearLabel', 'periodCategory', 'recordMode', 'periodAverage', 'annualWeight', 'status', 'source', 'comment', 'manualSummarySnapshot', 'updatedAt']);
+        allow delete: if isValidId(profileId) && isValidId(periodId) && canWriteOfficialProfileData(profileId);
+      }
+
+      // Subcollection: Subjects (Simple, Composite, or ECUE)
+      match /subjects/{subjectId} {
+        allow get: if isValidId(profileId) && isValidId(subjectId) && canReadProfileById(profileId);
+        allow list: if isValidId(profileId) && canReadProfileById(profileId);
+        allow create: if isValidId(profileId) && isValidId(subjectId)
+          && canWriteOfficialProfileData(profileId)
+          && isValidSubject(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(profileId) && isValidId(subjectId)
+          && canWriteOfficialProfileData(profileId)
+          && isValidSubject(incoming())
+          && incoming().originType == existing().originType
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'coefficient', 'color', 'goal', 'icon', 'subjectKind', 'teachingUnitId', 'ecueCredits', 'calculationMethod', 'ccWeightPercent', 'terminalWeightPercent', 'retakeRule', 'validationThreshold', 'eliminatoryThreshold', 'compensationEnabled', 'countUnjustifiedAbsenceAsZero', 'updatedAt']);
+        allow delete: if isValidId(profileId) && isValidId(subjectId) && canWriteOfficialProfileData(profileId);
+      }
+
+      // Subcollection: Subject Components (1-level composite children)
+      match /subjectComponents/{componentId} {
+        allow get: if isValidId(profileId) && isValidId(componentId) && canReadProfileById(profileId);
+        allow list: if isValidId(profileId) && canReadProfileById(profileId);
+        allow create: if isValidId(profileId) && isValidId(componentId)
+          && canWriteOfficialProfileData(profileId)
+          && isValidSubjectComponent(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(profileId) && isValidId(componentId)
+          && canWriteOfficialProfileData(profileId)
+          && isValidSubjectComponent(incoming())
+          && incoming().subjectId == existing().subjectId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'internalCoefficient', 'order', 'goal', 'color', 'updatedAt']);
+        allow delete: if isValidId(profileId) && isValidId(componentId) && canWriteOfficialProfileData(profileId);
+      }
+
+      // Subcollection: University Teaching Units (UE)
+      match /teachingUnits/{ueId} {
+        allow get: if isValidId(profileId) && isValidId(ueId) && canReadProfileById(profileId);
+        allow list: if isValidId(profileId) && canReadProfileById(profileId);
+        allow create: if isValidId(profileId) && isValidId(ueId)
+          && canWriteOfficialProfileData(profileId)
+          && isValidTeachingUnit(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(profileId) && isValidId(ueId)
+          && canWriteOfficialProfileData(profileId)
+          && isValidTeachingUnit(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'periodId', 'academicYearId', 'credits', 'coefficient', 'compensationEnabled', 'validationThreshold', 'eliminatoryThreshold', 'ecueSubjectIds', 'updatedAt']);
+        allow delete: if isValidId(profileId) && isValidId(ueId) && canWriteOfficialProfileData(profileId);
+      }
+
+      // Subcollection: Exam Sessions (Partiels & Examens)
+      match /examSessions/{examId} {
+        allow get: if isValidId(profileId) && isValidId(examId) && canReadProfileById(profileId);
+        allow list: if isValidId(profileId) && canReadProfileById(profileId);
+        allow create: if isValidId(profileId) && isValidId(examId)
+          && canWriteOfficialProfileData(profileId)
+          && isValidExamSession(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(profileId) && isValidId(examId)
+          && canWriteOfficialProfileData(profileId)
+          && isValidExamSession(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'examType', 'customTypeLabel', 'description', 'subjectId', 'componentId', 'teachingUnitId', 'periodId', 'academicYearId', 'schoolId', 'date', 'startTime', 'endTime', 'durationMinutes', 'room', 'additionalInfo', 'maxGrade', 'gradingScaleLabel', 'coefficient', 'finalWeightPercent', 'targetScore', 'sessionType', 'status', 'attendanceStatus', 'linkedGradeId', 'originalExamId', 'reminderMinutesBefore', 'publishedAt', 'updatedAt']);
+        allow delete: if isValidId(profileId) && isValidId(examId) && canWriteOfficialProfileData(profileId);
+      }
+
+      // Subcollection: Pedagogical Regulation Settings per Profile
+      match /academicRecords/{recordId} {
+        allow get: if isValidId(profileId) && isValidId(recordId) && canReadProfileById(profileId);
+        allow list: if isValidId(profileId) && canReadProfileById(profileId);
+        allow create, update: if isValidId(profileId) && isValidId(recordId)
+          && canWriteOfficialProfileData(profileId)
+          && isValidAcademicRecord(incoming())
+          && incoming().scopeType == 'profile'
+          && incoming().scopeId == profileId
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(profileId) && isValidId(recordId) && canWriteOfficialProfileData(profileId);
+      }
+
+      // Subcollection: Grades
+      match /grades/{gradeId} {
+        allow get: if isValidId(profileId) && isValidId(gradeId) && canReadProfileById(profileId);
+        allow list: if isValidId(profileId) && canReadProfileById(profileId);
+        allow create: if isValidId(profileId) && isValidId(gradeId)
+          && canWriteOfficialProfileData(profileId)
+          && isValidGrade(incoming())
+          && incoming().enteredByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(profileId) && isValidId(gradeId)
+          && canWriteOfficialProfileData(profileId)
+          && isValidGrade(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['subjectId', 'periodId', 'name', 'grade', 'maxGrade', 'type', 'customTypeLabel', 'date', 'comment', 'bonus', 'componentId', 'examSessionId', 'sessionType', 'attendanceStatus', 'enteredByUid', 'updatedAt']);
+        allow delete: if isValidId(profileId) && isValidId(gradeId) && canWriteOfficialProfileData(profileId);
+      }
+
+      // Subcollection: Private Future Grade Simulations (available to affiliated read-only users)
+      match /simulations/{simId} {
+        allow get: if isValidId(profileId) && isValidId(simId) && canReadProfileById(profileId) && existing().ownerUid == request.auth.uid;
+        allow list: if isValidId(profileId) && canReadProfileById(profileId) && existing().ownerUid == request.auth.uid;
+        allow create: if isValidId(profileId) && isValidId(simId)
+          && isActiveAccount()
+          && canReadProfileById(profileId)
+          && isValidSimulation(incoming())
+          && incoming().ownerUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(profileId) && isValidId(simId)
+          && isActiveAccount()
+          && canReadProfileById(profileId)
+          && existing().ownerUid == request.auth.uid
+          && isValidSimulation(incoming())
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['subjectId', 'periodId', 'name', 'maxGrade', 'type', 'updatedAt']);
+        allow delete: if isValidId(profileId) && isValidId(simId) && isActiveAccount() && canReadProfileById(profileId) && existing().ownerUid == request.auth.uid;
+      }
+    }
+
+    // =========================================================================
+    // SCHOOLS TENANT & SUBCOLLECTIONS
+    // =========================================================================
+    match /schools/{schoolId} {
+      allow get: if isValidId(schoolId) && (
+        isSchoolMember(schoolId) ||
+        hasPlatformPermission('view_schools') ||
+        hasPlatformPermission('manage_schools')
+      );
+      allow list: if isVerifiedUser() && (
+        existing().ownerUid == request.auth.uid ||
+        hasPlatformPermission('view_schools') ||
+        hasPlatformPermission('manage_schools') ||
+        hasPlatformPermission('view_statistics')
+      );
+      allow create: if isValidId(schoolId)
+        && isValidSchool(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isActiveAccount()
+            && incoming().ownerUid == request.auth.uid
+            && ((!schoolRequiresApproval() && incoming().status == 'active') || incoming().status == 'pending_approval')
+            && existsAfter(schoolMemberPath(schoolId, request.auth.uid))) ||
+          hasPlatformPermission('manage_schools') ||
+          hasPlatformPermission('manage_users')
+        );
+      allow update: if isValidId(schoolId)
+        && isVerifiedUser()
+        && isValidSchool(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // School admin may edit name/academicYear/pedagogicalMode, or archive an already active school (never self-approve/unsuspend)
+          (isSchoolAdmin(schoolId)
+            && isActiveAccount()
+            && hasSameOptionalField('statusReason')
+            && hasSameOptionalField('reviewedByUid')
+            && hasSameOptionalField('planTier')
+            && (incoming().status == existing().status || (existing().status == 'active' && incoming().status == 'archived'))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'academicYear', 'pedagogicalMode', 'status', 'updatedAt'])) ||
+          // Super Admin or delegated manage_schools admin governs lifecycle (approve, reject, suspend, reactivate)
+          (hasPlatformPermission('manage_schools')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'academicYear', 'pedagogicalMode', 'schoolType', 'country', 'status', 'statusReason', 'reviewedByUid', 'planTier', 'updatedAt']))
+        );
+
+      match /members/{memberUid} {
+        allow get: if isValidId(schoolId) && isValidId(memberUid) && (
+          isSchoolMember(schoolId) ||
+          isOwner(memberUid) ||
+          hasPlatformPermission('view_schools') ||
+          hasPlatformPermission('manage_schools') ||
+          hasPlatformPermission('view_users')
+        );
+        allow list: if isValidId(schoolId) && (
+          isSchoolMember(schoolId) ||
+          hasPlatformPermission('view_schools') ||
+          hasPlatformPermission('manage_schools') ||
+          hasPlatformPermission('view_users')
+        );
+        allow create: if isValidId(schoolId) && isValidId(memberUid)
+          && isValidSchoolMember(incoming())
+          && incoming().uid == memberUid
+          && incoming().status == 'active'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            (isActiveAccount() && (
+              // Bootstrap initial school_admin when creating school
+              (memberUid == request.auth.uid
+                && incoming().role == 'school_admin'
+                && getAfter(/databases/$(database)/documents/schools/$(schoolId)).data.ownerUid == request.auth.uid) ||
+              // Existing school_admin adds member (only when school is active)
+              (isSchoolAdmin(schoolId) && isSchoolActive(schoolId))
+            )) ||
+            // Invited staff/teacher claims invitation atomically (only when school is active)
+            (memberUid == request.auth.uid
+              && isSchoolActive(schoolId)
+              && ('claimInviteId' in incoming())
+              && isActiveOrActivatingViaInvite(incoming().claimInviteId)
+              && isValidClaimTransition(incoming().claimInviteId, 'school_staff')
+              && get(invitePath(incoming().claimInviteId)).data.schoolId == schoolId
+              && get(invitePath(incoming().claimInviteId)).data.roleToGrant == incoming().role) ||
+            hasPlatformPermission('manage_schools') ||
+            hasPlatformPermission('manage_users')
+          );
+        allow update: if isValidId(schoolId) && isValidId(memberUid)
+          && isValidSchoolMember(incoming())
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (isSchoolAdmin(schoolId) && isActiveAccount() && isSchoolActive(schoolId)) ||
+            hasPlatformPermission('manage_users')
+          )
+          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'assignedClassIds', 'status', 'updatedAt']);
+        allow delete: if isValidId(schoolId) && isValidId(memberUid) && (
+          (isSchoolAdmin(schoolId) && isActiveAccount() && isSchoolActive(schoolId) && memberUid != request.auth.uid) ||
+          hasPlatformPermission('manage_users')
+        );
+      }
+
+      match /classes/{classId} {
+        allow get: if isValidId(schoolId) && isValidId(classId) && (
+          isSchoolMember(schoolId) ||
+          hasPlatformPermission('view_schools') ||
+          hasPlatformPermission('manage_schools')
+        );
+        allow list: if isValidId(schoolId) && (
+          isSchoolMember(schoolId) ||
+          hasPlatformPermission('view_schools') ||
+          hasPlatformPermission('manage_schools')
+        );
+        allow create: if isValidId(schoolId) && isValidId(classId)
+          && isActiveAccount()
+          && isSchoolActive(schoolId)
+          && isSchoolAdminOrStaff(schoolId)
+          && isValidSchoolClass(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(schoolId) && isValidId(classId)
+          && isActiveAccount()
+          && isSchoolActive(schoolId)
+          && isSchoolAdminOrStaff(schoolId)
+          && isValidSchoolClass(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'level', 'academicYear', 'updatedAt']);
+        allow delete: if isValidId(schoolId) && isValidId(classId) && isActiveAccount() && isSchoolActive(schoolId) && isSchoolAdminOrStaff(schoolId);
+      }
+
+      match /periods/{periodId} {
+        allow get: if isValidId(schoolId) && isValidId(periodId) && (
+          isSchoolMember(schoolId) ||
+          hasPlatformPermission('view_schools') ||
+          hasPlatformPermission('manage_schools')
+        );
+        allow list: if isValidId(schoolId) && (
+          isSchoolMember(schoolId) ||
+          hasPlatformPermission('view_schools') ||
+          hasPlatformPermission('manage_schools')
+        );
+        allow create: if isValidId(schoolId) && isValidId(periodId)
+          && isActiveAccount()
+          && isSchoolActive(schoolId)
+          && isSchoolAdminOrStaff(schoolId)
+          && isValidSchoolPeriodTemplate(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(schoolId) && isValidId(periodId)
+          && isActiveAccount()
+          && isSchoolActive(schoolId)
+          && isSchoolAdminOrStaff(schoolId)
+          && isValidSchoolPeriodTemplate(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'startDate', 'endDate', 'goal', 'updatedAt']);
+        allow delete: if isValidId(schoolId) && isValidId(periodId) && isActiveAccount() && isSchoolActive(schoolId) && isSchoolAdminOrStaff(schoolId);
+      }
+
+      match /subjects/{subjectId} {
+        allow get: if isValidId(schoolId) && isValidId(subjectId) && (
+          isSchoolMember(schoolId) ||
+          hasPlatformPermission('view_schools') ||
+          hasPlatformPermission('manage_schools')
+        );
+        allow list: if isValidId(schoolId) && (
+          isSchoolMember(schoolId) ||
+          hasPlatformPermission('view_schools') ||
+          hasPlatformPermission('manage_schools')
+        );
+        allow create: if isValidId(schoolId) && isValidId(subjectId)
+          && isActiveAccount()
+          && isSchoolActive(schoolId)
+          && isSchoolAdminOrStaff(schoolId)
+          && isValidSchoolSubjectTemplate(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(schoolId) && isValidId(subjectId)
+          && isActiveAccount()
+          && isSchoolActive(schoolId)
+          && isSchoolAdminOrStaff(schoolId)
+          && isValidSchoolSubjectTemplate(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'coefficient', 'color', 'goal', 'icon', 'subjectKind', 'updatedAt']);
+        allow delete: if isValidId(schoolId) && isValidId(subjectId) && isActiveAccount() && isSchoolActive(schoolId) && isSchoolAdminOrStaff(schoolId);
+      }
+
+      match /regulations/{recordId} {
+        allow get: if isValidId(schoolId) && isValidId(recordId) && (
+          isSchoolMember(schoolId) ||
+          hasPlatformPermission('view_schools') ||
+          hasPlatformPermission('manage_schools')
+        );
+        allow list: if isValidId(schoolId) && (
+          isSchoolMember(schoolId) ||
+          hasPlatformPermission('view_schools') ||
+          hasPlatformPermission('manage_schools')
+        );
+        allow create, update: if isValidId(schoolId) && isValidId(recordId)
+          && isActiveAccount()
+          && isSchoolActive(schoolId)
+          && isSchoolAdminOrStaff(schoolId)
+          && isValidAcademicRecord(incoming())
+          && incoming().scopeType == 'school'
+          && incoming().scopeId == schoolId
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(schoolId) && isValidId(recordId) && isActiveAccount() && isSchoolActive(schoolId) && isSchoolAdminOrStaff(schoolId);
+      }
+    }
+
+    // =========================================================================
+    // FAMILIES & MEMBERS
+    // =========================================================================
+    match /families/{familyId} {
+      allow get: if isValidId(familyId) && (
+        isFamilyMember(familyId) ||
+        hasPlatformPermission('view_users') ||
+        hasPlatformPermission('manage_users')
+      );
+      allow list: if isVerifiedUser() && (
+        existing().primaryParentUid == request.auth.uid ||
+        hasPlatformPermission('view_users') ||
+        hasPlatformPermission('manage_users')
+      );
+      allow create: if isValidId(familyId)
+        && isValidFamily(incoming())
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isActiveAccount()
+            && incoming().primaryParentUid == request.auth.uid
+            && existsAfter(familyMemberPath(familyId, request.auth.uid))) ||
+          hasPlatformPermission('manage_users')
+        );
+      allow update: if isValidId(familyId)
+        && isActiveAccount()
+        && isFamilyOwner(familyId)
+        && isValidFamily(incoming())
+        && incoming().primaryParentUid == existing().primaryParentUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'status', 'updatedAt']);
+
+      match /members/{memberUid} {
+        allow get: if isValidId(familyId) && isValidId(memberUid) && (
+          isFamilyMember(familyId) ||
+          hasPlatformPermission('view_users') ||
+          hasPlatformPermission('manage_users')
+        );
+        allow list: if isValidId(familyId) && (
+          isFamilyMember(familyId) ||
+          hasPlatformPermission('view_users') ||
+          hasPlatformPermission('manage_users')
+        );
+        allow create: if isValidId(familyId) && isValidId(memberUid)
+          && isValidFamilyMember(incoming())
+          && incoming().uid == memberUid
+          && incoming().status == 'active'
+          && incoming().createdAt == request.time
+          && (
+            (isActiveAccount() && (
+              (memberUid == request.auth.uid
+                && incoming().role == 'parent_owner'
+                && getAfter(/databases/$(database)/documents/families/$(familyId)).data.primaryParentUid == request.auth.uid) ||
+              isFamilyOwner(familyId)
+            )) ||
+            hasPlatformPermission('manage_users')
+          );
+        allow update: if isValidId(familyId) && isValidId(memberUid)
+          && isActiveAccount()
+          && isFamilyOwner(familyId)
+          && isValidFamilyMember(incoming())
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status']);
+        allow delete: if isValidId(familyId) && isValidId(memberUid) && isActiveAccount() && isFamilyOwner(familyId) && memberUid != request.auth.uid;
+      }
+    }
+
+    // =========================================================================
+    // FAMILY-STUDENT & FAMILY-SCHOOL LINKS
+    // =========================================================================
+    match /familyStudentLinks/{linkId} {
+      allow get: if isValidId(linkId) && isVerifiedUser() && (
+        existing().parentUid == request.auth.uid ||
+        ('familyId' in existing() && existing().familyId != null && isFamilyMember(existing().familyId)) ||
+        ('schoolId' in existing() && existing().schoolId != null && isSchoolMember(existing().schoolId)) ||
+        hasPlatformPermission('view_users') ||
+        hasPlatformPermission('manage_users') ||
+        hasActiveSupportGrant(existing().parentUid)
+      );
+      allow list: if isVerifiedUser() && (
+        existing().parentUid == request.auth.uid ||
+        ('schoolId' in existing() && existing().schoolId != null && isSchoolMember(existing().schoolId)) ||
+        hasPlatformPermission('view_users') ||
+        hasPlatformPermission('manage_users') ||
+        hasActiveSupportGrant(existing().parentUid)
+      );
+      allow create: if isValidId(linkId)
+        && isValidFamilyStudentLink(incoming())
+        && linkId == (incoming().parentUid + '_' + incoming().profileId)
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          // Autonomous family owner creating child link
+          (isActiveAccount()
+            && incoming().accessMode == 'manage'
+            && incoming().parentUid == request.auth.uid
+            && ('familyId' in incoming()) && incoming().familyId != null
+            && isFamilyOwner(incoming().familyId)) ||
+          // School admin/staff creating read-only link
+          (isActiveAccount()
+            && incoming().accessMode == 'read_only'
+            && ('schoolId' in incoming()) && incoming().schoolId != null
+            && isSchoolActive(incoming().schoolId)
+            && isSchoolAdminOrStaff(incoming().schoolId)) ||
+          // Parent claiming school_parent invitation atomically
+          (incoming().accessMode == 'read_only'
+            && incoming().parentUid == request.auth.uid
+            && ('claimInviteId' in incoming())
+            && isActiveOrActivatingViaInvite(incoming().claimInviteId)
+            && isValidClaimTransition(incoming().claimInviteId, 'school_parent')
+            && get(invitePath(incoming().claimInviteId)).data.profileId == incoming().profileId
+            && get(invitePath(incoming().claimInviteId)).data.schoolId == incoming().schoolId) ||
+          // Super Admin or delegated manage_users activation/repair link
+          hasPlatformPermission('manage_users')
+        );
+      allow update: if isValidId(linkId)
+        && isVerifiedUser()
+        && isValidFamilyStudentLink(incoming())
+        && incoming().parentUid == existing().parentUid
+        && incoming().profileId == existing().profileId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isActiveAccount()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            && (
+              ('familyId' in existing() && existing().familyId != null && isFamilyOwner(existing().familyId)) ||
+              ('schoolId' in existing() && existing().schoolId != null && isSchoolActive(existing().schoolId) && isSchoolAdminOrStaff(existing().schoolId))
+            )) ||
+          (hasPlatformPermission('manage_users')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'accessMode', 'familyId', 'schoolId', 'updatedAt']))
+        );
+      allow delete: if isValidId(linkId) && isVerifiedUser() && (
+        (isActiveAccount() && 'familyId' in existing() && existing().familyId != null && isFamilyOwner(existing().familyId)) ||
+        (isActiveAccount() && 'schoolId' in existing() && existing().schoolId != null && isSchoolActive(existing().schoolId) && isSchoolAdminOrStaff(existing().schoolId)) ||
+        hasPlatformPermission('manage_users')
+      );
+    }
+
+    match /familySchoolLinks/{linkId} {
+      allow get: if isValidId(linkId) && isVerifiedUser() && (
+        ('parentUid' in existing() && existing().parentUid == request.auth.uid) ||
+        isSchoolMember(existing().schoolId) ||
+        hasPlatformPermission('view_users') ||
+        hasPlatformPermission('manage_users')
+      );
+      allow list: if isVerifiedUser() && (
+        ('parentUid' in existing() && existing().parentUid == request.auth.uid) ||
+        isSchoolMember(existing().schoolId) ||
+        hasPlatformPermission('view_users') ||
+        hasPlatformPermission('manage_users')
+      );
+      allow create: if isValidId(linkId)
+        && isVerifiedUser()
+        && isValidFamilySchoolLink(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isActiveAccount() && isSchoolActive(incoming().schoolId) && isSchoolAdminOrStaff(incoming().schoolId)) ||
+          (incoming().status == 'active'
+            && ('parentUid' in incoming()) && incoming().parentUid == request.auth.uid
+            && ('claimInviteId' in incoming())
+            && isActiveOrActivatingViaInvite(incoming().claimInviteId)
+            && isValidClaimTransition(incoming().claimInviteId, 'school_parent')
+            && get(invitePath(incoming().claimInviteId)).data.schoolId == incoming().schoolId
+            && get(invitePath(incoming().claimInviteId)).data.profileId == incoming().profileId) ||
+          hasPlatformPermission('manage_users')
+        );
+      allow update: if isValidId(linkId)
+        && isVerifiedUser()
+        && isValidFamilySchoolLink(incoming())
+        && incoming().schoolId == existing().schoolId
+        && incoming().profileId == existing().profileId
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isActiveAccount()
+            && isSchoolActive(existing().schoolId)
+            && isSchoolAdminOrStaff(existing().schoolId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['parentLabel', 'parentUid', 'status', 'updatedAt'])) ||
+          (existing().status == 'pending'
+            && incoming().status == 'active'
+            && ('parentUid' in incoming()) && incoming().parentUid == request.auth.uid
+            && ('claimInviteId' in incoming())
+            && isActiveOrActivatingViaInvite(incoming().claimInviteId)
+            && isValidClaimTransition(incoming().claimInviteId, 'school_parent')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['parentUid', 'claimInviteId', 'status', 'updatedAt'])) ||
+          (hasPlatformPermission('manage_users')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['parentLabel', 'parentUid', 'status', 'updatedAt']))
+        );
+      allow delete: if isValidId(linkId) && (
+        (isActiveAccount() && isSchoolActive(existing().schoolId) && isSchoolAdminOrStaff(existing().schoolId)) ||
+        hasPlatformPermission('manage_users')
+      );
+    }
+
+    // =========================================================================
+    // INVITATIONS (Keyed by SHA-256 hash of secret code)
+    // =========================================================================
+    match /invitations/{inviteId} {
+      allow get: if isValidId(inviteId) && isVerifiedUser() && (
+        existing().createdByUid == request.auth.uid ||
+        ('schoolId' in existing() && existing().schoolId != null && isSchoolAdminOrStaff(existing().schoolId)) ||
+        ('familyId' in existing() && existing().familyId != null && isFamilyOwner(existing().familyId)) ||
+        (existing().status == 'pending'
+          && (!('targetEmail' in existing()) || existing().targetEmail == null || (('email' in request.auth.token) && existing().targetEmail.lower() == request.auth.token.email.lower()))) ||
+        hasPlatformPermission('view_users') ||
+        hasPlatformPermission('manage_users')
+      );
+      allow list: if isVerifiedUser() && (
+        existing().createdByUid == request.auth.uid ||
+        ('schoolId' in existing() && existing().schoolId != null && isSchoolAdminOrStaff(existing().schoolId)) ||
+        ('familyId' in existing() && existing().familyId != null && isFamilyOwner(existing().familyId)) ||
+        hasPlatformPermission('view_users') ||
+        hasPlatformPermission('manage_users')
+      );
+      allow create: if isValidId(inviteId)
+        && isValidInvitation(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().usedCount == 0
+        && incoming().expiresAt > request.time
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isActiveAccount() && (
+            (incoming().targetType in ['school_parent', 'school_student', 'school_staff']
+              && ('schoolId' in incoming()) && incoming().schoolId != null
+              && isSchoolActive(incoming().schoolId)
+              && isSchoolAdminOrStaff(incoming().schoolId)) ||
+            (incoming().targetType == 'family_student'
+              && ('familyId' in incoming()) && incoming().familyId != null
+              && isFamilyOwner(incoming().familyId))
+          )) ||
+          hasPlatformPermission('manage_users') ||
+          hasPlatformPermission('manage_schools')
+        );
+      allow update: if isValidId(inviteId)
+        && isVerifiedUser()
+        && existing().status == 'pending'
+        && isValidInvitation(incoming())
+        && incoming().targetType == existing().targetType
+        && incoming().roleToGrant == existing().roleToGrant
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Revoke (or supersede on regenerate) by issuer, school admin/staff, family owner, or Super Admin
+          ((existing().createdByUid == request.auth.uid
+              || ('schoolId' in existing() && existing().schoolId != null && isSchoolAdminOrStaff(existing().schoolId))
+              || ('familyId' in existing() && existing().familyId != null && isFamilyOwner(existing().familyId))
+              || hasPlatformPermission('manage_users'))
+            && incoming().status == 'revoked'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'revokedAt', 'replacedByInviteId', 'updatedAt'])) ||
+          // Action 2: Claim once by verified invited recipient (supports atomic activation of unblocked pending_validation user)
+          (isActiveOrActivatingViaInvite(inviteId)
+            && existing().usedCount == 0
+            && existing().expiresAt > request.time
+            && (!('schoolId' in existing()) || existing().schoolId == null || isSchoolActive(existing().schoolId))
+            && (!('targetEmail' in existing()) || existing().targetEmail == null || (('email' in request.auth.token) && existing().targetEmail.lower() == request.auth.token.email.lower()))
+            && incoming().status == 'claimed'
+            && incoming().usedCount == 1
+            && ('claimedByUid' in incoming()) && incoming().claimedByUid == request.auth.uid
+            && ('claimedAt' in incoming()) && incoming().claimedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'usedCount', 'claimedByUid', 'claimedAt', 'updatedAt']))
+        );
+      allow delete: if isValidId(inviteId) && isVerifiedUser() && (
+        existing().createdByUid == request.auth.uid ||
+        ('schoolId' in existing() && existing().schoolId != null && isSchoolAdminOrStaff(existing().schoolId)) ||
+        hasPlatformPermission('manage_users')
+      );
+    }
+
+    // Direct URL token index (strict O(1) get lookup only, never listable)
+    match /inviteTokenIndex/{tokenHash} {
+      allow get: if isValidId(tokenHash) && isVerifiedUser() && (
+        existing().createdByUid == request.auth.uid ||
+        (!('targetEmail' in existing()) || existing().targetEmail == null || (('email' in request.auth.token) && existing().targetEmail.lower() == request.auth.token.email.lower())) ||
+        ('schoolId' in existing() && existing().schoolId != null && isSchoolAdminOrStaff(existing().schoolId)) ||
+        hasPlatformPermission('view_users') ||
+        hasPlatformPermission('manage_users')
+      );
+      allow list: if false;
+      allow create: if isValidId(tokenHash)
+        && isVerifiedUser()
+        && isValidInviteTokenIndex(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().expiresAt > request.time
+        && incoming().createdAt == request.time
+        && existsAfter(invitePath(incoming().inviteId));
+      allow update: if false;
+      allow delete: if isValidId(tokenHash) && isVerifiedUser() && (
+        existing().createdByUid == request.auth.uid ||
+        ('schoolId' in existing() && existing().schoolId != null && isSchoolAdminOrStaff(existing().schoolId)) ||
+        hasPlatformPermission('manage_users')
+      );
+    }
+
+    // Invitation verification rate-limiting records (owner-only R/W, never listable)
+    match /inviteAttempts/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || hasPlatformPermission('view_users'));
+      allow list: if false;
+      allow create, update: if isValidId(uid)
+        && isOwner(uid)
+        && isValidInviteAttempt(incoming())
+        && incoming().uid == uid
+        && incoming().lastAttemptAt == request.time;
+      allow delete: if false;
+    }
+  }
+}

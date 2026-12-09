@@ -1,0 +1,2674 @@
+import { User } from 'firebase/auth';
+import { getFunctions, httpsCallable } from 'firebase/functions';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  Unsubscribe,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  AcademicProfile,
+  AcademicRegulationRecord,
+  AcademicYearRecord,
+  AccountFamilyLink,
+  AccountProfile,
+  AccountSchoolLink,
+  ConsentStatus,
+  EvaluationType,
+  ExamSession,
+  FamilySchoolLink,
+  FamilyStudentLink,
+  Grade,
+  Invitation,
+  InvitationPreview,
+  InvitationRole,
+  InvitationTargetType,
+  Language,
+  PedagogicalMode,
+  Period,
+  RegistrationRequest,
+  School,
+  SchoolClass,
+  SchoolMember,
+  SchoolPeriodTemplate,
+  SchoolRole,
+  SchoolSubjectTemplate,
+  Simulation,
+  Subject,
+  SubjectComponent,
+  TeachingUnit,
+  Theme,
+} from '../../types';
+import { generateId, generateInviteCode, hashInviteCode } from '../domain/academicEngine';
+import {
+  buildInviteAcceptanceUrl,
+  canAccountClaimInvitation,
+  DEFAULT_INVITATION_VALIDITY_HOURS,
+  generateInviteToken,
+  getEffectiveInvitationStatus,
+  hashInviteSecret,
+} from '../domain/securityHelpers';
+import { auth, db } from '../firebase/client';
+import { handleFirestoreError, OperationType } from '../firebase/errorHandling';
+
+export interface LocalStorageSnapshot {
+  periods: Period[];
+  subjects: Subject[];
+  grades: Grade[];
+  hasData: boolean;
+}
+
+export function readLegacyLocalStorage(): LocalStorageSnapshot {
+  try {
+    const rawPeriods = localStorage.getItem('periods');
+    const rawSubjects = localStorage.getItem('subjects');
+    const rawGrades = localStorage.getItem('grades');
+    const periods: Period[] = rawPeriods ? JSON.parse(rawPeriods) : [];
+    const subjects: Subject[] = rawSubjects ? JSON.parse(rawSubjects) : [];
+    const grades: Grade[] = rawGrades ? JSON.parse(rawGrades) : [];
+    return {
+      periods: Array.isArray(periods) ? periods : [],
+      subjects: Array.isArray(subjects) ? subjects : [],
+      grades: Array.isArray(grades) ? grades : [],
+      hasData: periods.length > 0 || subjects.length > 0 || grades.length > 0,
+    };
+  } catch {
+    return { periods: [], subjects: [], grades: [], hasData: false };
+  }
+}
+
+export async function ensureAccountDocuments(
+  user: User,
+  defaults: { language: Language; theme: Theme; consentStatus: ConsentStatus }
+): Promise<AccountProfile> {
+  const accountRef = doc(db, 'accounts', user.uid);
+  const piiRef = doc(db, 'accounts', user.uid, 'private', 'pii');
+
+  try {
+    const snap = await getDoc(accountRef);
+    if (snap.exists()) {
+      const data = snap.data() as AccountProfile;
+      // Ensure PII doc exists too
+      const piiSnap = await getDoc(piiRef);
+      if (!piiSnap.exists()) {
+        await setDoc(piiRef, {
+          email: user.email || 'unknown@trimo.app',
+          consentStatus: defaults.consentStatus,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      return data;
+    }
+
+    const isBootstrapOperator =
+      (user.email || '').toLowerCase() === 'digitalsoutien@gmail.com';
+    let isDelegatedOperator = false;
+    if (!isBootstrapOperator) {
+      try {
+        const adminSnap = await getDoc(doc(db, 'platformAdmins', user.uid));
+        isDelegatedOperator = adminSnap.exists();
+      } catch {
+        isDelegatedOperator = false;
+      }
+    }
+
+    const initialAccountStatus =
+      isBootstrapOperator || isDelegatedOperator ? ('active' as const) : ('pending_validation' as const);
+
+    const displayName =
+      (user.displayName && user.displayName.trim().slice(0, 120)) ||
+      (user.email ? user.email.split('@')[0].slice(0, 120) : 'Utilisateur Trimo');
+
+    const newAccount = {
+      uid: user.uid,
+      displayName,
+      preferredLanguage: defaults.language,
+      theme: defaults.theme,
+      onboardingComplete: false,
+      hasMigratedLocal: false,
+      accountStatus: initialAccountStatus,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    const batch = writeBatch(db);
+    batch.set(accountRef, newAccount);
+    batch.set(piiRef, {
+      email: user.email || 'unknown@trimo.app',
+      consentStatus: defaults.consentStatus,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+
+    return {
+      uid: user.uid,
+      displayName,
+      preferredLanguage: defaults.language,
+      theme: defaults.theme,
+      onboardingComplete: newAccount.onboardingComplete,
+      hasMigratedLocal: false,
+      accountStatus: initialAccountStatus,
+    };
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.WRITE, `accounts/${user.uid}`);
+  }
+}
+
+export function subscribeAccountProfile(
+  uid: string,
+  onAccount: (acc: AccountProfile | null) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'accounts', uid),
+    (snap) => {
+      onAccount(snap.exists() ? (snap.data() as AccountProfile) : null);
+    },
+    (error) => handleFirestoreError(auth, error, OperationType.GET, `accounts/${uid}`)
+  );
+}
+
+export async function updateAccountPreferences(
+  uid: string,
+  patch: Partial<Pick<AccountProfile, 'displayName' | 'preferredLanguage' | 'theme' | 'onboardingComplete' | 'hasMigratedLocal'>>
+): Promise<void> {
+  const path = `accounts/${uid}`;
+  try {
+    await updateDoc(doc(db, 'accounts', uid), {
+      ...patch,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateAccountConsent(uid: string, consentStatus: ConsentStatus): Promise<void> {
+  const path = `accounts/${uid}/private/pii`;
+  try {
+    await updateDoc(doc(db, 'accounts', uid, 'private', 'pii'), {
+      consentStatus,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.UPDATE, path);
+  }
+}
+
+export function subscribeAccountLinks(
+  uid: string,
+  onSchoolLinks: (links: AccountSchoolLink[]) => void,
+  onFamilyLinks: (links: AccountFamilyLink[]) => void,
+  onStudentLinks: (links: FamilyStudentLink[]) => void
+): Unsubscribe {
+  const unsubSchool = onSnapshot(
+    query(collection(db, 'accounts', uid, 'schoolLinks'), limit(25)),
+    (snap) => {
+      onSchoolLinks(snap.docs.map((d) => d.data() as AccountSchoolLink));
+    },
+    (error) => handleFirestoreError(auth, error, OperationType.LIST, `accounts/${uid}/schoolLinks`)
+  );
+
+  const unsubFamily = onSnapshot(
+    query(collection(db, 'accounts', uid, 'familyLinks'), limit(25)),
+    (snap) => {
+      onFamilyLinks(snap.docs.map((d) => d.data() as AccountFamilyLink));
+    },
+    (error) => handleFirestoreError(auth, error, OperationType.LIST, `accounts/${uid}/familyLinks`)
+  );
+
+  const unsubStudentLinks = onSnapshot(
+    query(
+      collection(db, 'familyStudentLinks'),
+      where('parentUid', '==', uid),
+      where('status', '==', 'active'),
+      limit(50)
+    ),
+    (snap) => {
+      onStudentLinks(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FamilyStudentLink, 'id'>) })));
+    },
+    (error) => handleFirestoreError(auth, error, OperationType.LIST, 'familyStudentLinks')
+  );
+
+  return () => {
+    unsubSchool();
+    unsubFamily();
+    unsubStudentLinks();
+  };
+}
+
+export async function loadAccessibleAcademicProfiles(
+  uid: string,
+  studentLinks: FamilyStudentLink[]
+): Promise<AcademicProfile[]> {
+  try {
+    const profileMap = new Map<string, AcademicProfile>();
+
+    // 1. Profiles where user is linked studentAccountUid
+    const studentQuery = query(
+      collection(db, 'academicProfiles'),
+      where('studentAccountUid', '==', uid),
+      limit(20)
+    );
+    const studentSnap = await getDocs(studentQuery);
+    studentSnap.docs.forEach((d) => {
+      profileMap.set(d.id, { id: d.id, ...(d.data() as Omit<AcademicProfile, 'id'>) });
+    });
+
+    // 2. Profiles referenced via active familyStudentLinks (autonomous or affiliated parents)
+    const missingIds = studentLinks.map((l) => l.profileId).filter((id) => !profileMap.has(id));
+    await Promise.all(
+      missingIds.map(async (profileId) => {
+        const snap = await getDoc(doc(db, 'academicProfiles', profileId));
+        if (snap.exists()) {
+          profileMap.set(snap.id, { id: snap.id, ...(snap.data() as Omit<AcademicProfile, 'id'>) });
+        }
+      })
+    );
+
+    return Array.from(profileMap.values());
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.LIST, 'academicProfiles');
+  }
+}
+
+export async function createAutonomousStudentProfile(
+  uid: string,
+  firstName: string,
+  lastName: string
+): Promise<AcademicProfile> {
+  const profileId = generateId('prof');
+  try {
+    const payload = {
+      firstName: firstName.trim().slice(0, 80) || 'Élève',
+      lastName: lastName.trim().slice(0, 80) || 'Trimo',
+      managementOwnerType: 'student' as const,
+      managementOwnerId: uid,
+      studentAccountUid: uid,
+      schoolId: null,
+      classId: null,
+      className: null,
+      status: 'active' as const,
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    await setDoc(doc(db, 'academicProfiles', profileId), payload);
+    return {
+      id: profileId,
+      firstName: payload.firstName,
+      lastName: payload.lastName,
+      managementOwnerType: 'student',
+      managementOwnerId: uid,
+      studentAccountUid: uid,
+      schoolId: null,
+      classId: null,
+      className: null,
+      status: 'active',
+      createdByUid: uid,
+    };
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.CREATE, `academicProfiles/${profileId}`);
+  }
+}
+
+export async function createFamilyAndChild(
+  uid: string,
+  parentDisplayName: string,
+  familyName: string,
+  childFirstName: string,
+  childLastName: string,
+  existingFamilyId?: string
+): Promise<{ familyId: string; profile: AcademicProfile }> {
+  const familyId = existingFamilyId || generateId('fam');
+  const profileId = generateId('prof');
+  const linkId = `${uid}_${profileId}`;
+
+  try {
+    const batch = writeBatch(db);
+
+    if (!existingFamilyId) {
+      batch.set(doc(db, 'families', familyId), {
+        name: familyName.trim().slice(0, 120) || 'Ma Famille',
+        primaryParentUid: uid,
+        status: 'active',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, 'families', familyId, 'members', uid), {
+        uid,
+        displayName: parentDisplayName.trim().slice(0, 120) || 'Parent',
+        role: 'parent_owner',
+        status: 'active',
+        createdAt: serverTimestamp(),
+      });
+      batch.set(doc(db, 'accounts', uid, 'familyLinks', familyId), {
+        familyId,
+        familyName: familyName.trim().slice(0, 160) || 'Ma Famille',
+        role: 'parent_owner',
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    const firstName = childFirstName.trim().slice(0, 80) || 'Enfant';
+    const lastName = childLastName.trim().slice(0, 80) || 'Trimo';
+
+    batch.set(doc(db, 'academicProfiles', profileId), {
+      firstName,
+      lastName,
+      managementOwnerType: 'family',
+      managementOwnerId: familyId,
+      studentAccountUid: null,
+      schoolId: null,
+      classId: null,
+      className: null,
+      status: 'active',
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'familyStudentLinks', linkId), {
+      parentUid: uid,
+      profileId,
+      familyId,
+      schoolId: null,
+      accessMode: 'manage',
+      status: 'active',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+
+    return {
+      familyId,
+      profile: {
+        id: profileId,
+        firstName,
+        lastName,
+        managementOwnerType: 'family',
+        managementOwnerId: familyId,
+        studentAccountUid: null,
+        schoolId: null,
+        classId: null,
+        className: null,
+        status: 'active',
+        createdByUid: uid,
+      },
+    };
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.WRITE, `families/${familyId}`);
+  }
+}
+
+export async function createSchoolWorkspace(
+  uid: string,
+  adminDisplayName: string,
+  schoolName: string,
+  academicYear: string
+): Promise<School> {
+  const schoolId = generateId('sch');
+  try {
+    let requireApproval = false;
+    try {
+      const globalSnap = await getDoc(doc(db, 'platformConfig', 'global'));
+      requireApproval = globalSnap.exists() && globalSnap.data()?.requireSchoolApproval === true;
+    } catch {
+      requireApproval = false;
+    }
+
+    const initialStatus = requireApproval ? 'pending_approval' : 'active';
+    const cleanName = schoolName.trim().slice(0, 160);
+    const cleanYear = academicYear.trim().slice(0, 20) || '2025-2026';
+    const batch = writeBatch(db);
+
+    batch.set(doc(db, 'schools', schoolId), {
+      name: cleanName,
+      academicYear: cleanYear,
+      ownerUid: uid,
+      status: initialStatus,
+      planTier: 'free',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'schools', schoolId, 'members', uid), {
+      uid,
+      displayName: adminDisplayName.trim().slice(0, 120) || 'Administrateur',
+      role: 'school_admin',
+      assignedClassIds: [],
+      status: 'active',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'accounts', uid, 'schoolLinks', schoolId), {
+      schoolId,
+      schoolName: cleanName,
+      role: 'school_admin',
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+
+    return {
+      id: schoolId,
+      name: cleanName,
+      academicYear: cleanYear,
+      ownerUid: uid,
+      status: initialStatus,
+      planTier: 'free',
+    };
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.CREATE, `schools/${schoolId}`);
+  }
+}
+
+// =============================================================================
+// ACADEMIC SUBCOLLECTIONS SUBSCRIPTIONS & CRUD
+// =============================================================================
+export interface ExtendedProfileSubscriptions {
+  onAcademicYears?: (items: AcademicYearRecord[]) => void;
+  onSubjectComponents?: (items: SubjectComponent[]) => void;
+  onTeachingUnits?: (items: TeachingUnit[]) => void;
+  onExamSessions?: (items: ExamSession[]) => void;
+  onRegulation?: (reg: AcademicRegulationRecord | null) => void;
+}
+
+export function subscribeAcademicProfileData(
+  profileId: string,
+  uid: string,
+  onPeriods: (items: Period[]) => void,
+  onSubjects: (items: Subject[]) => void,
+  onGrades: (items: Grade[]) => void,
+  onSimulations: (items: Simulation[]) => void,
+  extended?: ExtendedProfileSubscriptions
+): Unsubscribe {
+  const unsubPeriods = onSnapshot(
+    query(collection(db, 'academicProfiles', profileId, 'periods'), limit(100)),
+    (snap) => {
+      onPeriods(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Period, 'id'>) })));
+    },
+    (error) =>
+      handleFirestoreError(auth, error, OperationType.LIST, `academicProfiles/${profileId}/periods`)
+  );
+
+  const unsubSubjects = onSnapshot(
+    query(collection(db, 'academicProfiles', profileId, 'subjects'), limit(150)),
+    (snap) => {
+      onSubjects(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Subject, 'id'>) })));
+    },
+    (error) =>
+      handleFirestoreError(auth, error, OperationType.LIST, `academicProfiles/${profileId}/subjects`)
+  );
+
+  const unsubGrades = onSnapshot(
+    query(collection(db, 'academicProfiles', profileId, 'grades'), limit(500)),
+    (snap) => {
+      onGrades(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Grade, 'id'>) })));
+    },
+    (error) =>
+      handleFirestoreError(auth, error, OperationType.LIST, `academicProfiles/${profileId}/grades`)
+  );
+
+  const unsubSims = onSnapshot(
+    query(
+      collection(db, 'academicProfiles', profileId, 'simulations'),
+      where('ownerUid', '==', uid),
+      limit(100)
+    ),
+    (snap) => {
+      onSimulations(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Simulation, 'id'>) })));
+    },
+    (error) =>
+      handleFirestoreError(
+        auth,
+        error,
+        OperationType.LIST,
+        `academicProfiles/${profileId}/simulations`
+      )
+  );
+
+  const extraUnsubs: Unsubscribe[] = [];
+
+  if (extended?.onAcademicYears) {
+    const cb = extended.onAcademicYears;
+    extraUnsubs.push(
+      onSnapshot(
+        query(collection(db, 'academicProfiles', profileId, 'academicYears'), limit(50)),
+        (snap) =>
+          cb(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AcademicYearRecord, 'id'>) }))),
+        (error) =>
+          handleFirestoreError(
+            auth,
+            error,
+            OperationType.LIST,
+            `academicProfiles/${profileId}/academicYears`
+          )
+      )
+    );
+  }
+
+  if (extended?.onSubjectComponents) {
+    const cb = extended.onSubjectComponents;
+    extraUnsubs.push(
+      onSnapshot(
+        query(collection(db, 'academicProfiles', profileId, 'subjectComponents'), limit(250)),
+        (snap) =>
+          cb(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SubjectComponent, 'id'>) }))),
+        (error) =>
+          handleFirestoreError(
+            auth,
+            error,
+            OperationType.LIST,
+            `academicProfiles/${profileId}/subjectComponents`
+          )
+      )
+    );
+  }
+
+  if (extended?.onTeachingUnits) {
+    const cb = extended.onTeachingUnits;
+    extraUnsubs.push(
+      onSnapshot(
+        query(collection(db, 'academicProfiles', profileId, 'teachingUnits'), limit(100)),
+        (snap) =>
+          cb(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TeachingUnit, 'id'>) }))),
+        (error) =>
+          handleFirestoreError(
+            auth,
+            error,
+            OperationType.LIST,
+            `academicProfiles/${profileId}/teachingUnits`
+          )
+      )
+    );
+  }
+
+  if (extended?.onExamSessions) {
+    const cb = extended.onExamSessions;
+    extraUnsubs.push(
+      onSnapshot(
+        query(collection(db, 'academicProfiles', profileId, 'examSessions'), limit(250)),
+        (snap) =>
+          cb(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ExamSession, 'id'>) }))),
+        (error) =>
+          handleFirestoreError(
+            auth,
+            error,
+            OperationType.LIST,
+            `academicProfiles/${profileId}/examSessions`
+          )
+      )
+    );
+  }
+
+  if (extended?.onRegulation) {
+    const cb = extended.onRegulation;
+    extraUnsubs.push(
+      onSnapshot(
+        doc(db, 'academicProfiles', profileId, 'academicRecords', 'default'),
+        (snap) =>
+          cb(
+            snap.exists()
+              ? ({ id: snap.id, ...(snap.data() as Omit<AcademicRegulationRecord, 'id'>) })
+              : null
+          ),
+        (error) =>
+          handleFirestoreError(
+            auth,
+            error,
+            OperationType.GET,
+            `academicProfiles/${profileId}/academicRecords/default`
+          )
+      )
+    );
+  }
+
+  return () => {
+    unsubPeriods();
+    unsubSubjects();
+    unsubGrades();
+    unsubSims();
+    extraUnsubs.forEach((u) => u());
+  };
+}
+
+export async function addPeriodDoc(
+  profileId: string,
+  periodData: Omit<Period, 'id'>,
+  originType: 'student' | 'family' | 'school'
+): Promise<string> {
+  const periodId = generateId('per');
+  const path = `academicProfiles/${profileId}/periods/${periodId}`;
+  try {
+    const payload: Record<string, unknown> = {
+      name: periodData.name.trim().slice(0, 100),
+      startDate: periodData.startDate,
+      endDate: periodData.endDate,
+      originType,
+      isArchived: Boolean(periodData.isArchived),
+      periodCategory: periodData.periodCategory || 'trimester',
+      recordMode: periodData.recordMode || 'detailed',
+      annualWeight:
+        typeof periodData.annualWeight === 'number' && !isNaN(periodData.annualWeight)
+          ? periodData.annualWeight
+          : 1,
+      status: periodData.status || 'active',
+      source: periodData.source || (periodData.recordMode === 'summary' ? 'manual' : 'calculated'),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (typeof periodData.goal === 'number' && !isNaN(periodData.goal)) {
+      payload.goal = periodData.goal;
+    }
+    if (typeof periodData.periodAverage === 'number' && !isNaN(periodData.periodAverage)) {
+      payload.periodAverage = periodData.periodAverage;
+    }
+    if (periodData.academicYearId) payload.academicYearId = periodData.academicYearId;
+    if (periodData.academicYearLabel) {
+      payload.academicYearLabel = periodData.academicYearLabel.trim().slice(0, 40);
+    }
+    if (periodData.comment) payload.comment = periodData.comment.trim().slice(0, 500);
+    if (periodData.schoolPeriodId) {
+      payload.schoolPeriodId = periodData.schoolPeriodId;
+    }
+    await setDoc(doc(db, 'academicProfiles', profileId, 'periods', periodId), payload);
+    return periodId;
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.CREATE, path);
+  }
+}
+
+export async function updatePeriodDoc(profileId: string, period: Period): Promise<void> {
+  const path = `academicProfiles/${profileId}/periods/${period.id}`;
+  try {
+    await updateDoc(doc(db, 'academicProfiles', profileId, 'periods', period.id), {
+      name: period.name.trim().slice(0, 100),
+      startDate: period.startDate,
+      endDate: period.endDate,
+      goal: typeof period.goal === 'number' && !isNaN(period.goal) ? period.goal : null,
+      isArchived: Boolean(period.isArchived),
+      academicYearId: period.academicYearId || null,
+      academicYearLabel: period.academicYearLabel ? period.academicYearLabel.trim().slice(0, 40) : null,
+      periodCategory: period.periodCategory || 'trimester',
+      recordMode: period.recordMode || 'detailed',
+      periodAverage:
+        typeof period.periodAverage === 'number' && !isNaN(period.periodAverage)
+          ? period.periodAverage
+          : null,
+      annualWeight:
+        typeof period.annualWeight === 'number' && !isNaN(period.annualWeight)
+          ? period.annualWeight
+          : 1,
+      status: period.status || 'active',
+      source: period.source || (period.recordMode === 'summary' ? 'manual' : 'calculated'),
+      comment: period.comment ? period.comment.trim().slice(0, 500) : null,
+      manualSummarySnapshot: period.manualSummarySnapshot || null,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.UPDATE, path);
+  }
+}
+
+export async function convertSummaryPeriodToDetailed(
+  profileId: string,
+  period: Period
+): Promise<void> {
+  const path = `academicProfiles/${profileId}/periods/${period.id}`;
+  try {
+    const snapshot =
+      typeof period.periodAverage === 'number'
+        ? {
+            periodAverage: period.periodAverage,
+            comment: period.comment || null,
+            convertedAt: new Date().toISOString(),
+          }
+        : period.manualSummarySnapshot || null;
+
+    await updateDoc(doc(db, 'academicProfiles', profileId, 'periods', period.id), {
+      recordMode: 'detailed',
+      source: 'calculated',
+      manualSummarySnapshot: snapshot,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deletePeriodDoc(
+  profileId: string,
+  periodId: string,
+  gradesInPeriod: Grade[]
+): Promise<void> {
+  const path = `academicProfiles/${profileId}/periods/${periodId}`;
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'academicProfiles', profileId, 'periods', periodId));
+    gradesInPeriod.forEach((g) => {
+      batch.delete(doc(db, 'academicProfiles', profileId, 'grades', g.id));
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.DELETE, path);
+  }
+}
+
+export async function addSubjectDoc(
+  profileId: string,
+  subjectData: Omit<Subject, 'id'>,
+  originType: 'student' | 'family' | 'school'
+): Promise<string> {
+  const subjectId = generateId('sub');
+  const path = `academicProfiles/${profileId}/subjects/${subjectId}`;
+  try {
+    const payload: Record<string, unknown> = {
+      name: subjectData.name.trim().slice(0, 100),
+      coefficient: subjectData.coefficient,
+      color: /^#[0-9a-fA-F]{6}$/.test(subjectData.color) ? subjectData.color : '#3b82f6',
+      goal: subjectData.goal,
+      icon: (subjectData.icon || 'Book').slice(0, 40),
+      originType,
+      subjectKind: subjectData.subjectKind || 'simple',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (subjectData.schoolSubjectId) payload.schoolSubjectId = subjectData.schoolSubjectId;
+    if (subjectData.teachingUnitId) payload.teachingUnitId = subjectData.teachingUnitId;
+    if (typeof subjectData.ecueCredits === 'number') payload.ecueCredits = subjectData.ecueCredits;
+    if (subjectData.calculationMethod) payload.calculationMethod = subjectData.calculationMethod;
+    if (typeof subjectData.ccWeightPercent === 'number') {
+      payload.ccWeightPercent = subjectData.ccWeightPercent;
+    }
+    if (typeof subjectData.terminalWeightPercent === 'number') {
+      payload.terminalWeightPercent = subjectData.terminalWeightPercent;
+    }
+    if (subjectData.retakeRule) payload.retakeRule = subjectData.retakeRule;
+    if (typeof subjectData.validationThreshold === 'number') {
+      payload.validationThreshold = subjectData.validationThreshold;
+    }
+    if (typeof subjectData.eliminatoryThreshold === 'number') {
+      payload.eliminatoryThreshold = subjectData.eliminatoryThreshold;
+    }
+    if (typeof subjectData.compensationEnabled === 'boolean') {
+      payload.compensationEnabled = subjectData.compensationEnabled;
+    }
+    if (typeof subjectData.countUnjustifiedAbsenceAsZero === 'boolean') {
+      payload.countUnjustifiedAbsenceAsZero = subjectData.countUnjustifiedAbsenceAsZero;
+    }
+    await setDoc(doc(db, 'academicProfiles', profileId, 'subjects', subjectId), payload);
+    return subjectId;
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateSubjectDoc(profileId: string, subject: Subject): Promise<void> {
+  const path = `academicProfiles/${profileId}/subjects/${subject.id}`;
+  try {
+    const patch: Record<string, unknown> = {
+      name: subject.name.trim().slice(0, 100),
+      coefficient: subject.coefficient,
+      color: /^#[0-9a-fA-F]{6}$/.test(subject.color) ? subject.color : '#3b82f6',
+      goal: subject.goal,
+      icon: (subject.icon || 'Book').slice(0, 40),
+      subjectKind: subject.subjectKind || 'simple',
+      teachingUnitId: subject.teachingUnitId || null,
+      ecueCredits: typeof subject.ecueCredits === 'number' ? subject.ecueCredits : null,
+      calculationMethod: subject.calculationMethod || null,
+      ccWeightPercent: typeof subject.ccWeightPercent === 'number' ? subject.ccWeightPercent : null,
+      terminalWeightPercent:
+        typeof subject.terminalWeightPercent === 'number' ? subject.terminalWeightPercent : null,
+      retakeRule: subject.retakeRule || null,
+      validationThreshold:
+        typeof subject.validationThreshold === 'number' ? subject.validationThreshold : null,
+      eliminatoryThreshold:
+        typeof subject.eliminatoryThreshold === 'number' ? subject.eliminatoryThreshold : null,
+      compensationEnabled:
+        typeof subject.compensationEnabled === 'boolean' ? subject.compensationEnabled : null,
+      countUnjustifiedAbsenceAsZero:
+        typeof subject.countUnjustifiedAbsenceAsZero === 'boolean'
+          ? subject.countUnjustifiedAbsenceAsZero
+          : null,
+      updatedAt: serverTimestamp(),
+    };
+    await updateDoc(doc(db, 'academicProfiles', profileId, 'subjects', subject.id), patch);
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteSubjectDoc(
+  profileId: string,
+  subjectId: string,
+  gradesInSubject: Grade[],
+  componentsInSubject: SubjectComponent[] = []
+): Promise<void> {
+  const path = `academicProfiles/${profileId}/subjects/${subjectId}`;
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'academicProfiles', profileId, 'subjects', subjectId));
+    gradesInSubject.forEach((g) => {
+      batch.delete(doc(db, 'academicProfiles', profileId, 'grades', g.id));
+    });
+    componentsInSubject.forEach((c) => {
+      batch.delete(doc(db, 'academicProfiles', profileId, 'subjectComponents', c.id));
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.DELETE, path);
+  }
+}
+
+export async function addSubjectComponentDoc(
+  profileId: string,
+  comp: Omit<SubjectComponent, 'id' | 'createdAt' | 'updatedAt'>
+): Promise<string> {
+  const componentId = generateId('comp');
+  const path = `academicProfiles/${profileId}/subjectComponents/${componentId}`;
+  try {
+    const payload: Record<string, unknown> = {
+      subjectId: comp.subjectId,
+      name: comp.name.trim().slice(0, 100),
+      internalCoefficient: Math.max(0.1, Number(comp.internalCoefficient) || 1),
+      order: Number(comp.order) || 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (typeof comp.goal === 'number' && !isNaN(comp.goal)) payload.goal = comp.goal;
+    if (comp.color && /^#[0-9a-fA-F]{6}$/.test(comp.color)) payload.color = comp.color;
+    await setDoc(doc(db, 'academicProfiles', profileId, 'subjectComponents', componentId), payload);
+    return componentId;
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateSubjectComponentDoc(
+  profileId: string,
+  comp: SubjectComponent
+): Promise<void> {
+  const path = `academicProfiles/${profileId}/subjectComponents/${comp.id}`;
+  try {
+    await updateDoc(doc(db, 'academicProfiles', profileId, 'subjectComponents', comp.id), {
+      name: comp.name.trim().slice(0, 100),
+      internalCoefficient: Math.max(0.1, Number(comp.internalCoefficient) || 1),
+      order: Number(comp.order) || 0,
+      goal: typeof comp.goal === 'number' && !isNaN(comp.goal) ? comp.goal : null,
+      color: comp.color && /^#[0-9a-fA-F]{6}$/.test(comp.color) ? comp.color : null,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteSubjectComponentDoc(
+  profileId: string,
+  componentId: string
+): Promise<void> {
+  const path = `academicProfiles/${profileId}/subjectComponents/${componentId}`;
+  try {
+    await deleteDoc(doc(db, 'academicProfiles', profileId, 'subjectComponents', componentId));
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.DELETE, path);
+  }
+}
+
+/**
+ * Safely converts an existing simple subject into a composite subject without losing existing grades:
+ * creates the initial component and reassigns uncomponentized grades on this subject to that component.
+ */
+export async function convertSimpleSubjectToComposite(
+  profileId: string,
+  subject: Subject,
+  initialComponentName: string,
+  internalCoefficient: number,
+  existingGradesForSubject: Grade[]
+): Promise<string> {
+  const componentId = generateId('comp');
+  const path = `academicProfiles/${profileId}/subjects/${subject.id}`;
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'academicProfiles', profileId, 'subjects', subject.id), {
+      subjectKind: 'composite',
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'academicProfiles', profileId, 'subjectComponents', componentId), {
+      subjectId: subject.id,
+      name: initialComponentName.trim().slice(0, 100) || 'Composante principale',
+      internalCoefficient: Math.max(0.1, internalCoefficient || 1),
+      order: 0,
+      color: subject.color,
+      goal: subject.goal,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    existingGradesForSubject
+      .filter((g) => g.subjectId === subject.id && !g.componentId)
+      .forEach((g) => {
+        batch.update(doc(db, 'academicProfiles', profileId, 'grades', g.id), {
+          componentId,
+          updatedAt: serverTimestamp(),
+        });
+      });
+
+    await batch.commit();
+    return componentId;
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.WRITE, path);
+  }
+}
+
+export async function addGradeDoc(
+  profileId: string,
+  uid: string,
+  gradeData: Omit<Grade, 'id' | 'date'>,
+  isOfficial: boolean
+): Promise<string> {
+  const gradeId = generateId('grd');
+  const path = `academicProfiles/${profileId}/grades/${gradeId}`;
+  try {
+    const payload: Record<string, unknown> = {
+      subjectId: gradeData.subjectId,
+      periodId: gradeData.periodId,
+      maxGrade: gradeData.maxGrade,
+      type: gradeData.type,
+      date: new Date().toISOString(),
+      isOfficial,
+      enteredByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (gradeData.name) payload.name = gradeData.name.trim().slice(0, 120);
+    if (typeof gradeData.grade === 'number' && !isNaN(gradeData.grade)) payload.grade = gradeData.grade;
+    if (gradeData.comment) payload.comment = gradeData.comment.trim().slice(0, 500);
+    if (typeof gradeData.bonus === 'number' && !isNaN(gradeData.bonus)) payload.bonus = gradeData.bonus;
+    if (gradeData.customTypeLabel) payload.customTypeLabel = gradeData.customTypeLabel.trim().slice(0, 60);
+    if (gradeData.componentId) payload.componentId = gradeData.componentId;
+    if (gradeData.examSessionId) payload.examSessionId = gradeData.examSessionId;
+    if (gradeData.sessionType) payload.sessionType = gradeData.sessionType;
+    if (gradeData.attendanceStatus) payload.attendanceStatus = gradeData.attendanceStatus;
+
+    await setDoc(doc(db, 'academicProfiles', profileId, 'grades', gradeId), payload);
+    return gradeId;
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateGradeDoc(profileId: string, uid: string, grade: Grade): Promise<void> {
+  const path = `academicProfiles/${profileId}/grades/${grade.id}`;
+  try {
+    await updateDoc(doc(db, 'academicProfiles', profileId, 'grades', grade.id), {
+      subjectId: grade.subjectId,
+      periodId: grade.periodId,
+      name: grade.name ? grade.name.trim().slice(0, 120) : null,
+      grade: typeof grade.grade === 'number' && !isNaN(grade.grade) ? grade.grade : null,
+      maxGrade: grade.maxGrade,
+      type: grade.type,
+      customTypeLabel: grade.customTypeLabel ? grade.customTypeLabel.trim().slice(0, 60) : null,
+      date: grade.date,
+      comment: grade.comment ? grade.comment.trim().slice(0, 500) : null,
+      bonus: typeof grade.bonus === 'number' && !isNaN(grade.bonus) ? grade.bonus : null,
+      componentId: grade.componentId || null,
+      examSessionId: grade.examSessionId || null,
+      sessionType: grade.sessionType || null,
+      attendanceStatus: grade.attendanceStatus || null,
+      enteredByUid: uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteGradeDoc(profileId: string, gradeId: string): Promise<void> {
+  const path = `academicProfiles/${profileId}/grades/${gradeId}`;
+  try {
+    await deleteDoc(doc(db, 'academicProfiles', profileId, 'grades', gradeId));
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.DELETE, path);
+  }
+}
+
+export async function addSimulationDoc(
+  profileId: string,
+  uid: string,
+  sim: { subjectId: string; periodId: string; name: string; maxGrade: number; type: EvaluationType }
+): Promise<void> {
+  const simId = generateId('sim');
+  const path = `academicProfiles/${profileId}/simulations/${simId}`;
+  try {
+    await setDoc(doc(db, 'academicProfiles', profileId, 'simulations', simId), {
+      ownerUid: uid,
+      subjectId: sim.subjectId,
+      periodId: sim.periodId,
+      name: sim.name.trim().slice(0, 120),
+      maxGrade: sim.maxGrade,
+      type: sim.type,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteSimulationDoc(profileId: string, simId: string): Promise<void> {
+  const path = `academicProfiles/${profileId}/simulations/${simId}`;
+  try {
+    await deleteDoc(doc(db, 'academicProfiles', profileId, 'simulations', simId));
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.DELETE, path);
+  }
+}
+
+// =============================================================================
+// ACADEMIC YEARS, LMD TEACHING UNITS, EXAM SESSIONS & REGULATIONS
+// =============================================================================
+export async function addAcademicYearDoc(
+  profileId: string,
+  uid: string,
+  data: { label: string; startDate: string; endDate: string; pedagogicalMode: PedagogicalMode }
+): Promise<string> {
+  const yearId = generateId('yr');
+  const path = `academicProfiles/${profileId}/academicYears/${yearId}`;
+  try {
+    await setDoc(doc(db, 'academicProfiles', profileId, 'academicYears', yearId), {
+      label: data.label.trim().slice(0, 40),
+      startDate: data.startDate,
+      endDate: data.endDate,
+      pedagogicalMode: data.pedagogicalMode,
+      createdBy: uid,
+      ownerId: profileId,
+      studentId: profileId,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return yearId;
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.CREATE, path);
+  }
+}
+
+export async function addTeachingUnitDoc(
+  profileId: string,
+  uid: string,
+  ue: Omit<TeachingUnit, 'id' | 'createdBy' | 'ownerId' | 'studentId' | 'createdAt' | 'updatedAt'>
+): Promise<string> {
+  const ueId = generateId('ue');
+  const path = `academicProfiles/${profileId}/teachingUnits/${ueId}`;
+  try {
+    await setDoc(doc(db, 'academicProfiles', profileId, 'teachingUnits', ueId), {
+      name: ue.name.trim().slice(0, 120),
+      code: ue.code ? ue.code.trim().slice(0, 30) : null,
+      periodId: ue.periodId,
+      academicYearId: ue.academicYearId || null,
+      credits: Math.max(0, Number(ue.credits) || 0),
+      coefficient: Math.max(0.1, Number(ue.coefficient) || 1),
+      compensationEnabled: Boolean(ue.compensationEnabled),
+      validationThreshold: Number(ue.validationThreshold) || 10,
+      eliminatoryThreshold:
+        typeof ue.eliminatoryThreshold === 'number' ? ue.eliminatoryThreshold : null,
+      ecueSubjectIds: ue.ecueSubjectIds || [],
+      createdBy: uid,
+      ownerId: profileId,
+      studentId: profileId,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return ueId;
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateTeachingUnitDoc(
+  profileId: string,
+  ue: TeachingUnit
+): Promise<void> {
+  const path = `academicProfiles/${profileId}/teachingUnits/${ue.id}`;
+  try {
+    await updateDoc(doc(db, 'academicProfiles', profileId, 'teachingUnits', ue.id), {
+      name: ue.name.trim().slice(0, 120),
+      code: ue.code ? ue.code.trim().slice(0, 30) : null,
+      periodId: ue.periodId,
+      academicYearId: ue.academicYearId || null,
+      credits: Math.max(0, Number(ue.credits) || 0),
+      coefficient: Math.max(0.1, Number(ue.coefficient) || 1),
+      compensationEnabled: Boolean(ue.compensationEnabled),
+      validationThreshold: Number(ue.validationThreshold) || 10,
+      eliminatoryThreshold:
+        typeof ue.eliminatoryThreshold === 'number' ? ue.eliminatoryThreshold : null,
+      ecueSubjectIds: ue.ecueSubjectIds || [],
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteTeachingUnitDoc(profileId: string, ueId: string): Promise<void> {
+  const path = `academicProfiles/${profileId}/teachingUnits/${ueId}`;
+  try {
+    await deleteDoc(doc(db, 'academicProfiles', profileId, 'teachingUnits', ueId));
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.DELETE, path);
+  }
+}
+
+export async function addExamSessionDoc(
+  profileId: string,
+  uid: string,
+  exam: Omit<
+    ExamSession,
+    'id' | 'createdBy' | 'ownerId' | 'studentId' | 'createdAt' | 'updatedAt'
+  >
+): Promise<string> {
+  const examId = generateId('exm');
+  const path = `academicProfiles/${profileId}/examSessions/${examId}`;
+  try {
+    const payload: Record<string, unknown> = {
+      title: exam.title.trim().slice(0, 140),
+      examType: exam.examType,
+      customTypeLabel: exam.customTypeLabel ? exam.customTypeLabel.trim().slice(0, 60) : null,
+      description: exam.description ? exam.description.trim().slice(0, 600) : null,
+      subjectId: exam.subjectId,
+      componentId: exam.componentId || null,
+      teachingUnitId: exam.teachingUnitId || null,
+      periodId: exam.periodId,
+      academicYearId: exam.academicYearId || null,
+      schoolId: exam.schoolId || null,
+      date: exam.date,
+      startTime: exam.startTime,
+      endTime: exam.endTime || null,
+      durationMinutes:
+        typeof exam.durationMinutes === 'number' ? exam.durationMinutes : null,
+      room: exam.room ? exam.room.trim().slice(0, 80) : null,
+      additionalInfo: exam.additionalInfo ? exam.additionalInfo.trim().slice(0, 300) : null,
+      maxGrade: Math.max(0.1, Number(exam.maxGrade) || 20),
+      gradingScaleLabel: exam.gradingScaleLabel || null,
+      coefficient: Math.max(0.1, Number(exam.coefficient) || 1),
+      finalWeightPercent:
+        typeof exam.finalWeightPercent === 'number' ? exam.finalWeightPercent : null,
+      targetScore: typeof exam.targetScore === 'number' ? exam.targetScore : null,
+      sessionType: exam.sessionType || 'normal',
+      status: exam.status || 'PLANNED',
+      attendanceStatus: exam.attendanceStatus || 'pending_result',
+      linkedGradeId: exam.linkedGradeId || null,
+      originalExamId: exam.originalExamId || null,
+      reminderMinutesBefore:
+        typeof exam.reminderMinutesBefore === 'number' ? exam.reminderMinutesBefore : null,
+      publishedAt: exam.publishedAt || null,
+      createdBy: uid,
+      ownerId: profileId,
+      studentId: profileId,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    await setDoc(doc(db, 'academicProfiles', profileId, 'examSessions', examId), payload);
+    return examId;
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateExamSessionDoc(
+  profileId: string,
+  exam: ExamSession
+): Promise<void> {
+  const path = `academicProfiles/${profileId}/examSessions/${exam.id}`;
+  try {
+    await updateDoc(doc(db, 'academicProfiles', profileId, 'examSessions', exam.id), {
+      title: exam.title.trim().slice(0, 140),
+      examType: exam.examType,
+      customTypeLabel: exam.customTypeLabel ? exam.customTypeLabel.trim().slice(0, 60) : null,
+      description: exam.description ? exam.description.trim().slice(0, 600) : null,
+      subjectId: exam.subjectId,
+      componentId: exam.componentId || null,
+      teachingUnitId: exam.teachingUnitId || null,
+      periodId: exam.periodId,
+      date: exam.date,
+      startTime: exam.startTime,
+      endTime: exam.endTime || null,
+      durationMinutes:
+        typeof exam.durationMinutes === 'number' ? exam.durationMinutes : null,
+      room: exam.room ? exam.room.trim().slice(0, 80) : null,
+      additionalInfo: exam.additionalInfo ? exam.additionalInfo.trim().slice(0, 300) : null,
+      maxGrade: Math.max(0.1, Number(exam.maxGrade) || 20),
+      gradingScaleLabel: exam.gradingScaleLabel || null,
+      coefficient: Math.max(0.1, Number(exam.coefficient) || 1),
+      finalWeightPercent:
+        typeof exam.finalWeightPercent === 'number' ? exam.finalWeightPercent : null,
+      targetScore: typeof exam.targetScore === 'number' ? exam.targetScore : null,
+      sessionType: exam.sessionType || 'normal',
+      status: exam.status,
+      attendanceStatus: exam.attendanceStatus,
+      linkedGradeId: exam.linkedGradeId || null,
+      originalExamId: exam.originalExamId || null,
+      reminderMinutesBefore:
+        typeof exam.reminderMinutesBefore === 'number' ? exam.reminderMinutesBefore : null,
+      publishedAt: exam.publishedAt || null,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteExamSessionDoc(profileId: string, examId: string): Promise<void> {
+  const path = `academicProfiles/${profileId}/examSessions/${examId}`;
+  try {
+    await deleteDoc(doc(db, 'academicProfiles', profileId, 'examSessions', examId));
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.DELETE, path);
+  }
+}
+
+/**
+ * Publishes or updates the grade associated with an ExamSession atomically.
+ * Avoids duplicate grades by updating `linkedGradeId` if present, otherwise creates one.
+ */
+export async function publishExamResultAtomic(params: {
+  profileId: string;
+  uid: string;
+  exam: ExamSession;
+  score: number | null;
+  bonus?: number | null;
+  attendanceStatus: ExamSession['attendanceStatus'];
+  comment?: string;
+  isOfficial: boolean;
+}): Promise<string> {
+  const { profileId, uid, exam, score, bonus, attendanceStatus, comment, isOfficial } = params;
+  const gradeId = exam.linkedGradeId || generateId('grd');
+  const nowIso = new Date().toISOString();
+
+  try {
+    const batch = writeBatch(db);
+    const gradeRef = doc(db, 'academicProfiles', profileId, 'grades', gradeId);
+
+    const gradePayload: Record<string, unknown> = {
+      subjectId: exam.subjectId,
+      periodId: exam.periodId,
+      name: exam.title.slice(0, 120),
+      maxGrade: exam.maxGrade,
+      type: exam.examType,
+      customTypeLabel: exam.customTypeLabel || null,
+      date: exam.date ? new Date(`${exam.date}T${exam.startTime || '09:00'}`).toISOString() : nowIso,
+      comment: comment ? comment.trim().slice(0, 500) : null,
+      bonus: typeof bonus === 'number' && !isNaN(bonus) ? bonus : null,
+      componentId: exam.componentId || null,
+      examSessionId: exam.id,
+      sessionType: exam.sessionType,
+      attendanceStatus,
+      isOfficial,
+      enteredByUid: uid,
+      updatedAt: serverTimestamp(),
+    };
+
+    if (typeof score === 'number' && !isNaN(score)) {
+      gradePayload.grade = score;
+    } else {
+      gradePayload.grade = null;
+    }
+
+    if (exam.linkedGradeId) {
+      batch.update(gradeRef, gradePayload);
+    } else {
+      gradePayload.createdAt = serverTimestamp();
+      batch.set(gradeRef, gradePayload);
+    }
+
+    const nextStatus: ExamSession['status'] =
+      typeof score === 'number' && !isNaN(score)
+        ? 'GRADE_PUBLISHED'
+        : attendanceStatus === 'pending_result'
+        ? 'RESULT_PENDING'
+        : 'COMPLETED';
+
+    batch.update(doc(db, 'academicProfiles', profileId, 'examSessions', exam.id), {
+      status: nextStatus,
+      attendanceStatus,
+      linkedGradeId: gradeId,
+      publishedAt: nextStatus === 'GRADE_PUBLISHED' ? nowIso : exam.publishedAt || null,
+      updatedAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+    return gradeId;
+  } catch (error) {
+    handleFirestoreError(
+      auth,
+      error,
+      OperationType.WRITE,
+      `academicProfiles/${profileId}/examSessions/${exam.id}`
+    );
+  }
+}
+
+export async function saveProfileAcademicRegulation(
+  profileId: string,
+  uid: string,
+  reg: Omit<AcademicRegulationRecord, 'id' | 'scopeType' | 'scopeId' | 'updatedBy' | 'updatedAt'>
+): Promise<void> {
+  const path = `academicProfiles/${profileId}/academicRecords/default`;
+  try {
+    await setDoc(doc(db, 'academicProfiles', profileId, 'academicRecords', 'default'), {
+      scopeType: 'profile',
+      scopeId: profileId,
+      pedagogicalMode: reg.pedagogicalMode,
+      defaultCalculationMethod: reg.defaultCalculationMethod,
+      defaultCcWeightPercent: Number(reg.defaultCcWeightPercent) || 40,
+      defaultTerminalWeightPercent: Number(reg.defaultTerminalWeightPercent) || 60,
+      defaultValidationThreshold: Number(reg.defaultValidationThreshold) || 10,
+      defaultEliminatoryThreshold:
+        typeof reg.defaultEliminatoryThreshold === 'number' ? reg.defaultEliminatoryThreshold : null,
+      compensationEnabled: Boolean(reg.compensationEnabled),
+      defaultRetakeRule: reg.defaultRetakeRule,
+      countUnjustifiedAbsenceAsZero: Boolean(reg.countUnjustifiedAbsenceAsZero),
+      updatedBy: uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.WRITE, path);
+  }
+}
+
+// =============================================================================
+// SCHOOL MANAGEMENT
+// =============================================================================
+export function subscribeSchoolData(
+  schoolId: string,
+  onSchool: (school: School | null) => void,
+  onMembers: (members: SchoolMember[]) => void,
+  onClasses: (classes: SchoolClass[]) => void,
+  onPeriods: (periods: SchoolPeriodTemplate[]) => void,
+  onSubjects: (subjects: SchoolSubjectTemplate[]) => void,
+  onStudents: (students: AcademicProfile[]) => void,
+  onFamilyLinks: (links: FamilySchoolLink[]) => void,
+  onInvitations: (invites: Invitation[]) => void
+): Unsubscribe {
+  const unsubSchool = onSnapshot(
+    doc(db, 'schools', schoolId),
+    (snap) => {
+      onSchool(snap.exists() ? ({ id: snap.id, ...(snap.data() as Omit<School, 'id'>) }) : null);
+    },
+    (error) => handleFirestoreError(auth, error, OperationType.GET, `schools/${schoolId}`)
+  );
+
+  const unsubMembers = onSnapshot(
+    query(collection(db, 'schools', schoolId, 'members'), limit(100)),
+    (snap) => onMembers(snap.docs.map((d) => d.data() as SchoolMember)),
+    (error) => handleFirestoreError(auth, error, OperationType.LIST, `schools/${schoolId}/members`)
+  );
+
+  const unsubClasses = onSnapshot(
+    query(collection(db, 'schools', schoolId, 'classes'), limit(100)),
+    (snap) => onClasses(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SchoolClass, 'id'>) }))),
+    (error) => handleFirestoreError(auth, error, OperationType.LIST, `schools/${schoolId}/classes`)
+  );
+
+  const unsubPeriods = onSnapshot(
+    query(collection(db, 'schools', schoolId, 'periods'), limit(50)),
+    (snap) => onPeriods(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SchoolPeriodTemplate, 'id'>) }))),
+    (error) => handleFirestoreError(auth, error, OperationType.LIST, `schools/${schoolId}/periods`)
+  );
+
+  const unsubSubjects = onSnapshot(
+    query(collection(db, 'schools', schoolId, 'subjects'), limit(100)),
+    (snap) => onSubjects(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SchoolSubjectTemplate, 'id'>) }))),
+    (error) => handleFirestoreError(auth, error, OperationType.LIST, `schools/${schoolId}/subjects`)
+  );
+
+  const unsubStudents = onSnapshot(
+    query(collection(db, 'academicProfiles'), where('schoolId', '==', schoolId), limit(200)),
+    (snap) => onStudents(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AcademicProfile, 'id'>) }))),
+    (error) => handleFirestoreError(auth, error, OperationType.LIST, 'academicProfiles')
+  );
+
+  const unsubFamilyLinks = onSnapshot(
+    query(collection(db, 'familySchoolLinks'), where('schoolId', '==', schoolId), limit(200)),
+    (snap) => onFamilyLinks(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FamilySchoolLink, 'id'>) }))),
+    (error) => handleFirestoreError(auth, error, OperationType.LIST, 'familySchoolLinks')
+  );
+
+  const unsubInvites = onSnapshot(
+    query(collection(db, 'invitations'), where('schoolId', '==', schoolId), limit(100)),
+    (snap) => onInvitations(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Invitation, 'id'>) }))),
+    (error) => handleFirestoreError(auth, error, OperationType.LIST, 'invitations')
+  );
+
+  return () => {
+    unsubSchool();
+    unsubMembers();
+    unsubClasses();
+    unsubPeriods();
+    unsubSubjects();
+    unsubStudents();
+    unsubFamilyLinks();
+    unsubInvites();
+  };
+}
+
+export async function createSchoolClass(
+  schoolId: string,
+  data: { name: string; level: string; academicYear: string }
+): Promise<string> {
+  const classId = generateId('cls');
+  const path = `schools/${schoolId}/classes/${classId}`;
+  try {
+    await setDoc(doc(db, 'schools', schoolId, 'classes', classId), {
+      name: data.name.trim().slice(0, 100),
+      level: data.level.trim().slice(0, 60),
+      academicYear: data.academicYear.trim().slice(0, 20),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return classId;
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteSchoolClass(schoolId: string, classId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'schools', schoolId, 'classes', classId));
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.DELETE, `schools/${schoolId}/classes/${classId}`);
+  }
+}
+
+export async function createSchoolPeriodTemplate(
+  schoolId: string,
+  data: { name: string; startDate: string; endDate: string; goal?: number }
+): Promise<string> {
+  const periodId = generateId('sper');
+  const path = `schools/${schoolId}/periods/${periodId}`;
+  try {
+    const payload: Record<string, unknown> = {
+      name: data.name.trim().slice(0, 100),
+      startDate: data.startDate,
+      endDate: data.endDate,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (typeof data.goal === 'number' && !isNaN(data.goal)) {
+      payload.goal = data.goal;
+    }
+    await setDoc(doc(db, 'schools', schoolId, 'periods', periodId), payload);
+    return periodId;
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteSchoolPeriodTemplate(schoolId: string, periodId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'schools', schoolId, 'periods', periodId));
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.DELETE, `schools/${schoolId}/periods/${periodId}`);
+  }
+}
+
+export async function createSchoolSubjectTemplate(
+  schoolId: string,
+  data: { name: string; coefficient: number; color: string; goal: number; icon?: string }
+): Promise<string> {
+  const subjectId = generateId('ssub');
+  const path = `schools/${schoolId}/subjects/${subjectId}`;
+  try {
+    await setDoc(doc(db, 'schools', schoolId, 'subjects', subjectId), {
+      name: data.name.trim().slice(0, 100),
+      coefficient: data.coefficient,
+      color: /^#[0-9a-fA-F]{6}$/.test(data.color) ? data.color : '#2563eb',
+      goal: data.goal,
+      icon: (data.icon || 'Book').slice(0, 40),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return subjectId;
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteSchoolSubjectTemplate(schoolId: string, subjectId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'schools', schoolId, 'subjects', subjectId));
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.DELETE, `schools/${schoolId}/subjects/${subjectId}`);
+  }
+}
+
+export async function schoolCreateStudentAndFamily(params: {
+  uid: string;
+  schoolId: string;
+  schoolName: string;
+  firstName: string;
+  lastName: string;
+  schoolClass: SchoolClass;
+  parentLabel?: string;
+  parentEmail?: string;
+  studentEmail?: string;
+  periodTemplates: SchoolPeriodTemplate[];
+  subjectTemplates: SchoolSubjectTemplate[];
+}): Promise<{ profileId: string; parentCode?: string; studentCode: string }> {
+  const profileId = generateId('prof');
+  const fullName = `${params.firstName.trim()} ${params.lastName.trim()}`.slice(0, 160);
+  const expiresAt = Timestamp.fromDate(new Date(Date.now() + 7 * 24 * 60 * 60 * 1000));
+
+  try {
+    const batch = writeBatch(db);
+
+    batch.set(doc(db, 'academicProfiles', profileId), {
+      firstName: params.firstName.trim().slice(0, 80),
+      lastName: params.lastName.trim().slice(0, 80),
+      managementOwnerType: 'school',
+      managementOwnerId: params.schoolId,
+      studentAccountUid: null,
+      schoolId: params.schoolId,
+      classId: params.schoolClass.id,
+      className: params.schoolClass.name.slice(0, 100),
+      status: 'active',
+      createdByUid: params.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    // Provision official school period & subject templates onto the new student profile
+    params.periodTemplates.forEach((p) => {
+      const pId = generateId('per');
+      const pPayload: Record<string, unknown> = {
+        name: p.name,
+        startDate: p.startDate,
+        endDate: p.endDate,
+        originType: 'school',
+        isArchived: false,
+        schoolPeriodId: p.id,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (typeof p.goal === 'number') pPayload.goal = p.goal;
+      batch.set(doc(db, 'academicProfiles', profileId, 'periods', pId), pPayload);
+    });
+
+    params.subjectTemplates.forEach((s) => {
+      const sId = generateId('sub');
+      batch.set(doc(db, 'academicProfiles', profileId, 'subjects', sId), {
+        name: s.name,
+        coefficient: s.coefficient,
+        color: s.color,
+        goal: s.goal,
+        icon: s.icon || 'Book',
+        originType: 'school',
+        schoolSubjectId: s.id,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    // Student invite
+    const studentCode = generateInviteCode();
+    const studentToken = generateInviteToken();
+    const studentInviteId = await hashInviteCode(studentCode);
+    const studentTokenHash = await hashInviteSecret(studentToken, 'token');
+    const studentInvitePayload: Record<string, unknown> = {
+      targetType: 'school_student',
+      schoolId: params.schoolId,
+      schoolName: params.schoolName.slice(0, 160),
+      profileId,
+      profileLabel: fullName,
+      roleToGrant: 'student_affiliated',
+      tokenHash: studentTokenHash,
+      inviterName: params.schoolName.slice(0, 120),
+      status: 'pending',
+      usedCount: 0,
+      expiresAt,
+      createdByUid: params.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (params.studentEmail?.trim()) {
+      studentInvitePayload.targetEmail = params.studentEmail.trim().toLowerCase();
+    }
+    batch.set(doc(db, 'invitations', studentInviteId), studentInvitePayload);
+    batch.set(doc(db, 'inviteTokenIndex', studentTokenHash), {
+      inviteId: studentInviteId,
+      schoolId: params.schoolId,
+      targetEmail: params.studentEmail?.trim() ? params.studentEmail.trim().toLowerCase() : null,
+      createdByUid: params.uid,
+      expiresAt,
+      createdAt: serverTimestamp(),
+    });
+    storeGeneratedInviteSecrets(studentInviteId, {
+      code: studentCode,
+      token: studentToken,
+      inviteUrl: buildInviteAcceptanceUrl(studentToken),
+    });
+
+    // Optional parent profile/link & invite
+    let parentCode: string | undefined;
+    if (params.parentLabel && params.parentLabel.trim()) {
+      const fsLinkId = `${params.schoolId}_${profileId}`;
+      batch.set(doc(db, 'familySchoolLinks', fsLinkId), {
+        schoolId: params.schoolId,
+        profileId,
+        parentLabel: params.parentLabel.trim().slice(0, 120),
+        parentUid: null,
+        status: 'pending',
+        createdByUid: params.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      parentCode = generateInviteCode();
+      const parentToken = generateInviteToken();
+      const parentInviteId = await hashInviteCode(parentCode);
+      const parentTokenHash = await hashInviteSecret(parentToken, 'token');
+      const parentInvitePayload: Record<string, unknown> = {
+        targetType: 'school_parent',
+        schoolId: params.schoolId,
+        schoolName: params.schoolName.slice(0, 160),
+        profileId,
+        profileLabel: `${fullName} (Parent: ${params.parentLabel.trim()})`.slice(0, 160),
+        roleToGrant: 'parent_affiliated',
+        tokenHash: parentTokenHash,
+        inviterName: params.schoolName.slice(0, 120),
+        status: 'pending',
+        usedCount: 0,
+        expiresAt,
+        createdByUid: params.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (params.parentEmail?.trim()) {
+        parentInvitePayload.targetEmail = params.parentEmail.trim().toLowerCase();
+      }
+      batch.set(doc(db, 'invitations', parentInviteId), parentInvitePayload);
+      batch.set(doc(db, 'inviteTokenIndex', parentTokenHash), {
+        inviteId: parentInviteId,
+        schoolId: params.schoolId,
+        targetEmail: params.parentEmail?.trim() ? params.parentEmail.trim().toLowerCase() : null,
+        createdByUid: params.uid,
+        expiresAt,
+        createdAt: serverTimestamp(),
+      });
+      storeGeneratedInviteSecrets(parentInviteId, {
+        code: parentCode,
+        token: parentToken,
+        inviteUrl: buildInviteAcceptanceUrl(parentToken),
+      });
+    }
+
+    await batch.commit();
+    return { profileId, parentCode, studentCode };
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.WRITE, `schools/${params.schoolId}/students`);
+  }
+}
+
+export async function syncTemplatesToStudentProfile(
+  profileId: string,
+  existingPeriods: Period[],
+  existingSubjects: Subject[],
+  periodTemplates: SchoolPeriodTemplate[],
+  subjectTemplates: SchoolSubjectTemplate[]
+): Promise<number> {
+  try {
+    const batch = writeBatch(db);
+    let added = 0;
+
+    const existingPeriodRefs = new Set(existingPeriods.map((p) => p.schoolPeriodId).filter(Boolean));
+    periodTemplates.forEach((p) => {
+      if (!existingPeriodRefs.has(p.id)) {
+        const pId = generateId('per');
+        const payload: Record<string, unknown> = {
+          name: p.name,
+          startDate: p.startDate,
+          endDate: p.endDate,
+          originType: 'school',
+          isArchived: false,
+          schoolPeriodId: p.id,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (typeof p.goal === 'number') payload.goal = p.goal;
+        batch.set(doc(db, 'academicProfiles', profileId, 'periods', pId), payload);
+        added++;
+      }
+    });
+
+    const existingSubjectRefs = new Set(existingSubjects.map((s) => s.schoolSubjectId).filter(Boolean));
+    subjectTemplates.forEach((s) => {
+      if (!existingSubjectRefs.has(s.id)) {
+        const sId = generateId('sub');
+        batch.set(doc(db, 'academicProfiles', profileId, 'subjects', sId), {
+          name: s.name,
+          coefficient: s.coefficient,
+          color: s.color,
+          goal: s.goal,
+          icon: s.icon || 'Book',
+          originType: 'school',
+          schoolSubjectId: s.id,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        added++;
+      }
+    });
+
+    if (added > 0) {
+      await batch.commit();
+    }
+    return added;
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.WRITE, `academicProfiles/${profileId}`);
+  }
+}
+
+export async function updateSchoolMemberRole(
+  schoolId: string,
+  memberUid: string,
+  role: SchoolRole,
+  assignedClassIds: string[]
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'schools', schoolId, 'members', memberUid), {
+      role,
+      assignedClassIds: assignedClassIds.slice(0, 50),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.UPDATE, `schools/${schoolId}/members/${memberUid}`);
+  }
+}
+
+// =============================================================================
+// INVITATIONS, EPHEMERAL SECRET CACHE, VERIFICATION PREVIEW & ATOMIC CLAIMING
+// =============================================================================
+export interface GeneratedInviteSecrets {
+  code: string;
+  token: string;
+  inviteUrl: string;
+}
+
+const EPHEMERAL_INVITE_SECRETS = new Map<string, GeneratedInviteSecrets>();
+const SESSION_INVITE_SECRETS_KEY = 'trimo_ephemeral_invite_secrets_v1';
+
+export function storeGeneratedInviteSecrets(inviteId: string, secrets: GeneratedInviteSecrets): void {
+  EPHEMERAL_INVITE_SECRETS.set(inviteId, secrets);
+  try {
+    const raw = sessionStorage.getItem(SESSION_INVITE_SECRETS_KEY);
+    const parsed: Record<string, GeneratedInviteSecrets> = raw ? JSON.parse(raw) : {};
+    parsed[inviteId] = secrets;
+    sessionStorage.setItem(SESSION_INVITE_SECRETS_KEY, JSON.stringify(parsed));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+export function getGeneratedInviteSecrets(inviteId: string): GeneratedInviteSecrets | null {
+  const inMem = EPHEMERAL_INVITE_SECRETS.get(inviteId);
+  if (inMem) return inMem;
+  try {
+    const raw = sessionStorage.getItem(SESSION_INVITE_SECRETS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, GeneratedInviteSecrets>;
+    if (parsed[inviteId]) {
+      EPHEMERAL_INVITE_SECRETS.set(inviteId, parsed[inviteId]);
+      return parsed[inviteId];
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+const KNOWN_INVITE_ERRORS = new Set([
+  'INVITE_NOT_FOUND',
+  'INVITE_EXPIRED',
+  'INVITE_ALREADY_USED',
+  'INVITE_REVOKED',
+  'INVITE_EMAIL_MISMATCH',
+  'INVITE_RATE_LIMITED',
+  'ACCOUNT_BLOCKED',
+  'REGISTRATION_APPROVAL_REQUIRED',
+  'SCHOOL_NOT_ACTIVE',
+  'INVITE_NEEDS_AUTONOMOUS_PROFILE',
+]);
+
+function extractKnownCallableError(err: any): string | null {
+  const candidates = [String(err?.message || ''), String(err?.details || '')];
+  for (const text of candidates) {
+    for (const code of KNOWN_INVITE_ERRORS) {
+      if (text.includes(code)) return code;
+    }
+  }
+  return null;
+}
+
+async function resolveInviteIdClientSide(input: { code?: string; token?: string }): Promise<string> {
+  const token = input.token?.trim();
+  if (token) {
+    const tokenHash = await hashInviteSecret(token, 'token');
+    try {
+      const idxSnap = await getDoc(doc(db, 'inviteTokenIndex', tokenHash));
+      if (!idxSnap.exists()) {
+        throw new Error('INVITE_NOT_FOUND');
+      }
+      return String(idxSnap.data()?.inviteId || '');
+    } catch (err: any) {
+      if (err?.message === 'INVITE_NOT_FOUND') throw err;
+      throw new Error('INVITE_EMAIL_MISMATCH');
+    }
+  }
+  const code = input.code?.trim();
+  if (!code) {
+    throw new Error('INVITE_NOT_FOUND');
+  }
+  return hashInviteCode(code);
+}
+
+async function checkClientRateLimit(uid: string): Promise<void> {
+  try {
+    const snap = await getDoc(doc(db, 'inviteAttempts', uid));
+    if (snap.exists()) {
+      const data = snap.data();
+      if (typeof data?.blockedUntilMs === 'number' && data.blockedUntilMs > Date.now()) {
+        throw new Error('INVITE_RATE_LIMITED');
+      }
+    }
+  } catch (err: any) {
+    if (err?.message === 'INVITE_RATE_LIMITED') throw err;
+  }
+}
+
+async function recordClientFailedAttempt(uid: string): Promise<void> {
+  try {
+    const ref = doc(db, 'inviteAttempts', uid);
+    const snap = await getDoc(ref);
+    const now = Date.now();
+    const windowMs = 15 * 60 * 1000;
+    let failedCount = 1;
+    let windowStartMs = now;
+    if (snap.exists()) {
+      const d = snap.data();
+      if (typeof d?.windowStartMs === 'number' && now - d.windowStartMs < windowMs) {
+        failedCount = Number(d.failedCount || 0) + 1;
+        windowStartMs = d.windowStartMs;
+      }
+    }
+    const blockedUntilMs = failedCount >= 5 ? now + 10 * 60 * 1000 : 0;
+    await setDoc(ref, {
+      uid,
+      failedCount,
+      windowStartMs,
+      blockedUntilMs,
+      lastAttemptAt: serverTimestamp(),
+    });
+  } catch {
+    // non-fatal
+  }
+}
+
+async function resetClientInviteAttempts(uid: string): Promise<void> {
+  try {
+    await setDoc(doc(db, 'inviteAttempts', uid), {
+      uid,
+      failedCount: 0,
+      windowStartMs: Date.now(),
+      blockedUntilMs: 0,
+      lastAttemptAt: serverTimestamp(),
+    });
+  } catch {
+    // non-fatal
+  }
+}
+
+export async function verifyInvitationPreview(
+  user: User,
+  input: { code?: string; token?: string },
+  context?: { account?: AccountProfile | null; latestRequest?: RegistrationRequest | null }
+): Promise<InvitationPreview> {
+  if (context?.account) {
+    const elig = canAccountClaimInvitation({
+      accountStatus: context.account.accountStatus,
+      activeRegistrationRequestId: context.account.activeRegistrationRequestId,
+      latestRegistrationStatus: context.latestRequest?.status || null,
+    });
+    if (!elig.allowed && elig.reasonCode) {
+      throw new Error(elig.reasonCode);
+    }
+  }
+
+  try {
+    const fn = httpsCallable<
+      { code?: string; token?: string },
+      InvitationPreview
+    >(getFunctions(), 'verifyInvitation');
+    const res = await fn({ code: input.code, token: input.token });
+    return res.data;
+  } catch (fnErr: any) {
+    const known = extractKnownCallableError(fnErr);
+    if (known) throw new Error(known);
+  }
+
+  await checkClientRateLimit(user.uid);
+
+  let inviteId = '';
+  try {
+    inviteId = await resolveInviteIdClientSide(input);
+  } catch (err: any) {
+    if (err?.message === 'INVITE_NOT_FOUND') {
+      await recordClientFailedAttempt(user.uid);
+    }
+    throw err;
+  }
+
+  let snap;
+  try {
+    snap = await getDoc(doc(db, 'invitations', inviteId));
+  } catch {
+    // Firestore rule denies get if targetEmail mismatches when status is pending!
+    await recordClientFailedAttempt(user.uid);
+    throw new Error('INVITE_NOT_FOUND');
+  }
+
+  if (!snap.exists()) {
+    await recordClientFailedAttempt(user.uid);
+    throw new Error('INVITE_NOT_FOUND');
+  }
+
+  const invite = { id: snap.id, ...(snap.data() as Omit<Invitation, 'id'>) };
+  const effStatus = getEffectiveInvitationStatus(invite);
+  if (effStatus === 'revoked') throw new Error('INVITE_REVOKED');
+  if (effStatus === 'claimed' || invite.usedCount > 0) throw new Error('INVITE_ALREADY_USED');
+  if (effStatus === 'expired') throw new Error('INVITE_EXPIRED');
+
+  if (invite.targetEmail && user.email?.toLowerCase() !== invite.targetEmail.toLowerCase()) {
+    throw new Error('INVITE_EMAIL_MISMATCH');
+  }
+
+  if (invite.schoolId) {
+    try {
+      const schSnap = await getDoc(doc(db, 'schools', invite.schoolId));
+      if (schSnap.exists() && schSnap.data()?.status !== 'active') {
+        throw new Error('SCHOOL_NOT_ACTIVE');
+      }
+    } catch (e: any) {
+      if (e?.message === 'SCHOOL_NOT_ACTIVE') throw e;
+    }
+  }
+
+  await resetClientInviteAttempts(user.uid);
+
+  const expMs =
+    typeof invite.expiresAt?.toMillis === 'function'
+      ? invite.expiresAt.toMillis()
+      : Date.parse(String(invite.expiresAt || '')) || Date.now();
+
+  return {
+    inviteId,
+    targetType: invite.targetType,
+    roleToGrant: invite.roleToGrant,
+    organizationName: invite.schoolName || (invite.familyId ? 'Espace Famille' : 'TRIMO'),
+    profileLabel: invite.profileLabel || invite.roleToGrant,
+    inviterName: invite.inviterName || 'Administrateur TRIMO',
+    targetEmail: invite.targetEmail || null,
+    expiresAtMs: expMs,
+    schoolId: invite.schoolId || null,
+    familyId: invite.familyId || null,
+    profileId: invite.profileId || null,
+    needsAutonomousProfile:
+      !invite.profileId && (invite.targetType === 'school_student' || invite.targetType === 'family_student'),
+  };
+}
+
+export async function issueInvitation(params: {
+  uid: string;
+  inviterName?: string;
+  targetType: InvitationTargetType;
+  roleToGrant: InvitationRole;
+  schoolId?: string;
+  schoolName?: string;
+  familyId?: string;
+  profileId?: string;
+  profileLabel?: string;
+  targetEmail?: string;
+  validityHours?: number;
+}): Promise<{ inviteId: string; code: string; token: string; inviteUrl: string }> {
+  try {
+    const fn = httpsCallable<any, { inviteId: string; code: string; token: string }>(
+      getFunctions(),
+      'issueInvitation'
+    );
+    const res = await fn({
+      targetType: params.targetType,
+      roleToGrant: params.roleToGrant,
+      schoolId: params.schoolId,
+      schoolName: params.schoolName,
+      familyId: params.familyId,
+      profileId: params.profileId,
+      profileLabel: params.profileLabel,
+      targetEmail: params.targetEmail,
+      inviterName: params.inviterName,
+    });
+    const inviteUrl = buildInviteAcceptanceUrl(res.data.token);
+    const out = { ...res.data, inviteUrl };
+    storeGeneratedInviteSecrets(out.inviteId, { code: out.code, token: out.token, inviteUrl });
+    return out;
+  } catch (err: any) {
+    const known = extractKnownCallableError(err);
+    if (known) throw new Error(known);
+  }
+
+  const code = generateInviteCode();
+  const token = generateInviteToken();
+  const inviteId = await hashInviteCode(code);
+  const tokenHash = await hashInviteSecret(token, 'token');
+  const hours = Math.min(Math.max(Number(params.validityHours || DEFAULT_INVITATION_VALIDITY_HOURS), 1), 8760);
+  const expiresAt = Timestamp.fromDate(new Date(Date.now() + hours * 60 * 60 * 1000));
+  const cleanEmail = params.targetEmail?.trim() ? params.targetEmail.trim().toLowerCase() : null;
+
+  try {
+    const batch = writeBatch(db);
+    const payload: Record<string, unknown> = {
+      targetType: params.targetType,
+      roleToGrant: params.roleToGrant,
+      tokenHash,
+      inviterName: (params.inviterName || 'Administrateur TRIMO').trim().slice(0, 120),
+      status: 'pending',
+      usedCount: 0,
+      expiresAt,
+      createdByUid: params.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (params.schoolId) payload.schoolId = params.schoolId;
+    if (params.schoolName) payload.schoolName = params.schoolName.slice(0, 160);
+    if (params.familyId) payload.familyId = params.familyId;
+    if (params.profileId) payload.profileId = params.profileId;
+    if (params.profileLabel) payload.profileLabel = params.profileLabel.slice(0, 160);
+    if (cleanEmail) payload.targetEmail = cleanEmail;
+
+    batch.set(doc(db, 'invitations', inviteId), payload);
+    batch.set(doc(db, 'inviteTokenIndex', tokenHash), {
+      inviteId,
+      schoolId: params.schoolId || null,
+      familyId: params.familyId || null,
+      targetEmail: cleanEmail,
+      createdByUid: params.uid,
+      expiresAt,
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+    const inviteUrl = buildInviteAcceptanceUrl(token);
+    storeGeneratedInviteSecrets(inviteId, { code, token, inviteUrl });
+    return { inviteId, code, token, inviteUrl };
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.CREATE, `invitations/${inviteId}`);
+  }
+}
+
+export async function revokeInvitation(inviteId: string, tokenHash?: string | null, reason?: string): Promise<void> {
+  try {
+    const fn = httpsCallable(getFunctions(), 'revokeInvitation');
+    await fn({ inviteId, reason });
+    return;
+  } catch {
+    // fallback to direct Firestore rules
+  }
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'invitations', inviteId), {
+      status: 'revoked',
+      revokedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    if (tokenHash) {
+      batch.delete(doc(db, 'inviteTokenIndex', tokenHash));
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.UPDATE, `invitations/${inviteId}`);
+  }
+}
+
+export async function regenerateInvitation(
+  oldInvite: Invitation,
+  actorUid: string,
+  inviterName: string,
+  validityHours = DEFAULT_INVITATION_VALIDITY_HOURS
+): Promise<{ inviteId: string; code: string; token: string; inviteUrl: string }> {
+  try {
+    const fn = httpsCallable<any, { inviteId: string; code: string; token: string }>(
+      getFunctions(),
+      'regenerateInvitation'
+    );
+    const res = await fn({ inviteId: oldInvite.id });
+    const inviteUrl = buildInviteAcceptanceUrl(res.data.token);
+    const out = { ...res.data, inviteUrl };
+    storeGeneratedInviteSecrets(out.inviteId, { code: out.code, token: out.token, inviteUrl });
+    return out;
+  } catch {
+    // fallback to direct Firestore batch
+  }
+
+  const code = generateInviteCode();
+  const token = generateInviteToken();
+  const newInviteId = await hashInviteCode(code);
+  const newTokenHash = await hashInviteSecret(token, 'token');
+  const hours = Math.min(Math.max(Number(validityHours || DEFAULT_INVITATION_VALIDITY_HOURS), 1), 8760);
+  const expiresAt = Timestamp.fromDate(new Date(Date.now() + hours * 60 * 60 * 1000));
+
+  try {
+    const batch = writeBatch(db);
+    if (oldInvite.status === 'pending') {
+      batch.update(doc(db, 'invitations', oldInvite.id), {
+        status: 'revoked',
+        revokedAt: serverTimestamp(),
+        replacedByInviteId: newInviteId,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    if (oldInvite.tokenHash) {
+      batch.delete(doc(db, 'inviteTokenIndex', oldInvite.tokenHash));
+    }
+
+    batch.set(doc(db, 'invitations', newInviteId), {
+      targetType: oldInvite.targetType,
+      schoolId: oldInvite.schoolId || null,
+      schoolName: oldInvite.schoolName || null,
+      familyId: oldInvite.familyId || null,
+      profileId: oldInvite.profileId || null,
+      profileLabel: oldInvite.profileLabel || null,
+      roleToGrant: oldInvite.roleToGrant,
+      targetEmail: oldInvite.targetEmail || null,
+      tokenHash: newTokenHash,
+      inviterName: (oldInvite.inviterName || inviterName || 'Administrateur TRIMO').trim().slice(0, 120),
+      status: 'pending',
+      usedCount: 0,
+      expiresAt,
+      createdByUid: actorUid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'inviteTokenIndex', newTokenHash), {
+      inviteId: newInviteId,
+      schoolId: oldInvite.schoolId || null,
+      familyId: oldInvite.familyId || null,
+      targetEmail: oldInvite.targetEmail || null,
+      createdByUid: actorUid,
+      expiresAt,
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+    const inviteUrl = buildInviteAcceptanceUrl(token);
+    storeGeneratedInviteSecrets(newInviteId, { code, token, inviteUrl });
+    return { inviteId: newInviteId, code, token, inviteUrl };
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.WRITE, `invitations/${oldInvite.id}`);
+  }
+}
+
+export async function sendInvitationEmailDispatch(params: {
+  inviteId: string;
+  recipientEmail: string;
+  organizationName: string;
+  code: string;
+  inviteUrl: string;
+}): Promise<{
+  emailDeliveryStatus: 'sent' | 'failed' | 'skipped_unconfigured';
+  mailtoUrl: string;
+  emailError?: string;
+}> {
+  const subject = `[TRIMO] Invitation à rejoindre ${params.organizationName}`;
+  const body = `Bonjour,\n\nVous avez reçu une invitation pour rejoindre ${params.organizationName} sur TRIMO.\n\n1. Connectez-vous d'abord à votre compte TRIMO.\n2. Ouvrez ce lien : ${params.inviteUrl}\nOu saisissez ce code dans « Choisissez votre espace » : ${params.code}`;
+  const mailtoUrl = `mailto:${encodeURIComponent(params.recipientEmail)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+
+  try {
+    const fn = httpsCallable<
+      any,
+      { emailDeliveryStatus: 'sent' | 'failed' | 'skipped_unconfigured'; emailError?: string }
+    >(getFunctions(), 'sendInvitationEmail');
+    const res = await fn(params);
+    return {
+      emailDeliveryStatus: res.data.emailDeliveryStatus,
+      emailError: res.data.emailError,
+      mailtoUrl,
+    };
+  } catch {
+    return {
+      emailDeliveryStatus: 'skipped_unconfigured',
+      mailtoUrl,
+    };
+  }
+}
+
+export function subscribeSchoolInvitations(
+  schoolId: string,
+  onInvitations: (items: Invitation[]) => void
+): Unsubscribe {
+  return onSnapshot(
+    query(collection(db, 'invitations'), where('schoolId', '==', schoolId), limit(150)),
+    (snap) => {
+      const items = snap.docs
+        .map((d) => ({ id: d.id, ...(d.data() as Omit<Invitation, 'id'>) }))
+        .sort((a, b) => {
+          const am = typeof a.createdAt?.toMillis === 'function' ? a.createdAt.toMillis() : 0;
+          const bm = typeof b.createdAt?.toMillis === 'function' ? b.createdAt.toMillis() : 0;
+          return bm - am;
+        });
+      onInvitations(items);
+    },
+    () => onInvitations([])
+  );
+}
+
+export function subscribeFamilyInvitations(
+  familyId: string,
+  onInvitations: (items: Invitation[]) => void
+): Unsubscribe {
+  return onSnapshot(
+    query(collection(db, 'invitations'), where('familyId', '==', familyId), limit(100)),
+    (snap) => {
+      const items = snap.docs
+        .map((d) => ({ id: d.id, ...(d.data() as Omit<Invitation, 'id'>) }))
+        .sort((a, b) => {
+          const am = typeof a.createdAt?.toMillis === 'function' ? a.createdAt.toMillis() : 0;
+          const bm = typeof b.createdAt?.toMillis === 'function' ? b.createdAt.toMillis() : 0;
+          return bm - am;
+        });
+      onInvitations(items);
+    },
+    () => onInvitations([])
+  );
+}
+
+export function subscribeAllPlatformInvitations(
+  onInvitations: (items: Invitation[]) => void
+): Unsubscribe {
+  return onSnapshot(
+    query(collection(db, 'invitations'), limit(250)),
+    (snap) => {
+      const items = snap.docs
+        .map((d) => ({ id: d.id, ...(d.data() as Omit<Invitation, 'id'>) }))
+        .sort((a, b) => {
+          const am = typeof a.createdAt?.toMillis === 'function' ? a.createdAt.toMillis() : 0;
+          const bm = typeof b.createdAt?.toMillis === 'function' ? b.createdAt.toMillis() : 0;
+          return bm - am;
+        });
+      onInvitations(items);
+    },
+    () => onInvitations([])
+  );
+}
+
+export async function claimInvitationByCodeOrToken(
+  user: User,
+  input: { code?: string; token?: string },
+  autonomousProfileToTransfer?: AcademicProfile | null,
+  eligibilityContext?: { account?: AccountProfile | null; latestRequest?: RegistrationRequest | null }
+): Promise<{ targetType: InvitationTargetType; profileId?: string; schoolId?: string }> {
+  if (eligibilityContext?.account) {
+    const elig = canAccountClaimInvitation({
+      accountStatus: eligibilityContext.account.accountStatus,
+      activeRegistrationRequestId: eligibilityContext.account.activeRegistrationRequestId,
+      latestRegistrationStatus: eligibilityContext.latestRequest?.status || null,
+    });
+    if (!elig.allowed && elig.reasonCode) {
+      throw new Error(elig.reasonCode);
+    }
+  }
+
+  try {
+    const fn = httpsCallable<
+      { code?: string; token?: string; autonomousProfileId?: string | null },
+      { targetType: InvitationTargetType; profileId?: string; schoolId?: string }
+    >(getFunctions(), 'claimInvitation');
+    const res = await fn({
+      code: input.code,
+      token: input.token,
+      autonomousProfileId: autonomousProfileToTransfer?.id || null,
+    });
+    return res.data;
+  } catch (fnErr: any) {
+    const known = extractKnownCallableError(fnErr);
+    if (known) throw new Error(known);
+  }
+
+  await checkClientRateLimit(user.uid);
+  const inviteId = await resolveInviteIdClientSide(input);
+  const inviteRef = doc(db, 'invitations', inviteId);
+
+  try {
+    let snap;
+    try {
+      snap = await getDoc(inviteRef);
+    } catch {
+      await recordClientFailedAttempt(user.uid);
+      throw new Error('INVITE_NOT_FOUND');
+    }
+
+    if (!snap.exists()) {
+      await recordClientFailedAttempt(user.uid);
+      throw new Error('INVITE_NOT_FOUND');
+    }
+
+    const invite = { id: snap.id, ...(snap.data() as Omit<Invitation, 'id'>) };
+    const effStatus = getEffectiveInvitationStatus(invite);
+    if (effStatus === 'revoked') throw new Error('INVITE_REVOKED');
+    if (effStatus === 'claimed' || invite.usedCount > 0) throw new Error('INVITE_ALREADY_USED');
+    if (effStatus === 'expired') throw new Error('INVITE_EXPIRED');
+
+    if (invite.targetEmail && user.email?.toLowerCase() !== invite.targetEmail.toLowerCase()) {
+      throw new Error('INVITE_EMAIL_MISMATCH');
+    }
+
+    const batch = writeBatch(db);
+
+    batch.update(inviteRef, {
+      status: 'claimed',
+      usedCount: 1,
+      claimedByUid: user.uid,
+      claimedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    if (invite.tokenHash) {
+      batch.delete(doc(db, 'inviteTokenIndex', invite.tokenHash));
+    }
+
+    if (eligibilityContext?.account?.accountStatus === 'pending_validation') {
+      const spaceHint =
+        invite.targetType === 'school_staff'
+          ? 'school'
+          : invite.targetType === 'school_parent'
+            ? 'family'
+            : 'student';
+      batch.update(doc(db, 'accounts', user.uid), {
+        accountStatus: 'active',
+        onboardingComplete: true,
+        primarySpaceHint: spaceHint,
+        lastClaimedInviteId: inviteId,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    if (invite.targetType === 'school_parent' && invite.schoolId && invite.profileId) {
+      const linkId = `${user.uid}_${invite.profileId}`;
+      batch.set(doc(db, 'familyStudentLinks', linkId), {
+        parentUid: user.uid,
+        profileId: invite.profileId,
+        schoolId: invite.schoolId,
+        accessMode: 'read_only',
+        claimInviteId: inviteId,
+        status: 'active',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      const pendingFsRef = doc(db, 'familySchoolLinks', `${invite.schoolId}_${invite.profileId}`);
+      const pendingFsSnap = await getDoc(pendingFsRef);
+      if (pendingFsSnap.exists() && pendingFsSnap.data().status === 'pending') {
+        batch.update(pendingFsRef, {
+          parentUid: user.uid,
+          claimInviteId: inviteId,
+          status: 'active',
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const fsId = `${invite.schoolId}_${user.uid}_${invite.profileId}`;
+        batch.set(doc(db, 'familySchoolLinks', fsId), {
+          schoolId: invite.schoolId,
+          profileId: invite.profileId,
+          parentLabel: user.displayName || user.email || 'Parent',
+          parentUid: user.uid,
+          claimInviteId: inviteId,
+          status: 'active',
+          createdByUid: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } else if (invite.targetType === 'school_student' && invite.schoolId) {
+      if (invite.profileId) {
+        batch.update(doc(db, 'academicProfiles', invite.profileId), {
+          studentAccountUid: user.uid,
+          claimInviteId: inviteId,
+          updatedAt: serverTimestamp(),
+        });
+      } else if (
+        autonomousProfileToTransfer &&
+        autonomousProfileToTransfer.managementOwnerType === 'student' &&
+        autonomousProfileToTransfer.managementOwnerId === user.uid
+      ) {
+        const prevPeriodsSnap = await getDocs(
+          query(collection(db, 'academicProfiles', autonomousProfileToTransfer.id, 'periods'), limit(50))
+        );
+        prevPeriodsSnap.docs.forEach((pDoc) => {
+          batch.update(pDoc.ref, {
+            isArchived: true,
+            updatedAt: serverTimestamp(),
+          });
+        });
+
+        batch.update(doc(db, 'academicProfiles', autonomousProfileToTransfer.id), {
+          managementOwnerType: 'school',
+          managementOwnerId: invite.schoolId,
+          schoolId: invite.schoolId,
+          claimInviteId: inviteId,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        throw new Error('INVITE_NEEDS_AUTONOMOUS_PROFILE');
+      }
+    } else if (invite.targetType === 'family_student' && invite.familyId) {
+      if (invite.profileId) {
+        batch.update(doc(db, 'academicProfiles', invite.profileId), {
+          studentAccountUid: user.uid,
+          claimInviteId: inviteId,
+          updatedAt: serverTimestamp(),
+        });
+      } else if (
+        autonomousProfileToTransfer &&
+        autonomousProfileToTransfer.managementOwnerType === 'student' &&
+        autonomousProfileToTransfer.managementOwnerId === user.uid
+      ) {
+        const prevPeriodsSnap = await getDocs(
+          query(collection(db, 'academicProfiles', autonomousProfileToTransfer.id, 'periods'), limit(50))
+        );
+        prevPeriodsSnap.docs.forEach((pDoc) => {
+          batch.update(pDoc.ref, {
+            isArchived: true,
+            updatedAt: serverTimestamp(),
+          });
+        });
+
+        batch.update(doc(db, 'academicProfiles', autonomousProfileToTransfer.id), {
+          managementOwnerType: 'family',
+          managementOwnerId: invite.familyId,
+          schoolId: null,
+          claimInviteId: inviteId,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        throw new Error('INVITE_NEEDS_AUTONOMOUS_PROFILE');
+      }
+    } else if (invite.targetType === 'school_staff' && invite.schoolId) {
+      const role: SchoolRole =
+        invite.roleToGrant === 'school_admin' ||
+        invite.roleToGrant === 'staff' ||
+        invite.roleToGrant === 'teacher'
+          ? invite.roleToGrant
+          : 'teacher';
+      batch.set(doc(db, 'schools', invite.schoolId, 'members', user.uid), {
+        uid: user.uid,
+        displayName: user.displayName || user.email || 'Membre École',
+        role,
+        assignedClassIds: [],
+        claimInviteId: inviteId,
+        status: 'active',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, 'accounts', user.uid, 'schoolLinks', invite.schoolId), {
+        schoolId: invite.schoolId,
+        schoolName: invite.schoolName || 'École',
+        role,
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
+    await resetClientInviteAttempts(user.uid);
+
+    return {
+      targetType: invite.targetType,
+      profileId: invite.profileId || autonomousProfileToTransfer?.id,
+      schoolId: invite.schoolId || undefined,
+    };
+  } catch (error) {
+    if (error instanceof Error && KNOWN_INVITE_ERRORS.has(error.message)) {
+      throw error;
+    }
+    handleFirestoreError(auth, error, OperationType.WRITE, `invitations/${inviteId}`);
+  }
+}
+
+export async function claimInvitationByCode(
+  user: User,
+  rawCode: string,
+  autonomousProfileToTransfer?: AcademicProfile | null,
+  eligibilityContext?: { account?: AccountProfile | null; latestRequest?: RegistrationRequest | null }
+): Promise<{ targetType: InvitationTargetType; profileId?: string; schoolId?: string }> {
+  return claimInvitationByCodeOrToken(user, { code: rawCode }, autonomousProfileToTransfer, eligibilityContext);
+}
+
+// =============================================================================
+// LOCALSTORAGE MIGRATION (IDEMPOTENT)
+// =============================================================================
+export async function migrateLocalStorageToProfile(
+  uid: string,
+  profileId: string,
+  originType: 'student' | 'family'
+): Promise<{ importedPeriods: number; importedSubjects: number; importedGrades: number }> {
+  const snapshot = readLegacyLocalStorage();
+  if (!snapshot.hasData) {
+    await updateAccountPreferences(uid, { hasMigratedLocal: true });
+    return { importedPeriods: 0, importedSubjects: 0, importedGrades: 0 };
+  }
+
+  try {
+    const batch = writeBatch(db);
+    const periodMap = new Map<string, string>();
+    const subjectMap = new Map<string, string>();
+
+    snapshot.periods.forEach((p) => {
+      const newId = generateId('per');
+      periodMap.set(p.id, newId);
+      const payload: Record<string, unknown> = {
+        name: (p.name || 'Période').slice(0, 100),
+        startDate: p.startDate,
+        endDate: p.endDate,
+        originType,
+        isArchived: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (typeof p.goal === 'number' && !isNaN(p.goal)) payload.goal = p.goal;
+      batch.set(doc(db, 'academicProfiles', profileId, 'periods', newId), payload);
+    });
+
+    snapshot.subjects.forEach((s) => {
+      const newId = generateId('sub');
+      subjectMap.set(s.id, newId);
+      batch.set(doc(db, 'academicProfiles', profileId, 'subjects', newId), {
+        name: (s.name || 'Matière').slice(0, 100),
+        coefficient: Math.max(1, Math.min(10, Number(s.coefficient) || 1)),
+        color: /^#[0-9a-fA-F]{6}$/.test(s.color) ? s.color : '#3b82f6',
+        goal: Math.max(0, Math.min(20, Number(s.goal) || 12)),
+        icon: (s.icon || 'Book').slice(0, 40),
+        originType,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    let importedGrades = 0;
+    snapshot.grades.forEach((g) => {
+      const mappedSubjectId = subjectMap.get(g.subjectId);
+      const mappedPeriodId = periodMap.get(g.periodId);
+      if (!mappedSubjectId || !mappedPeriodId) return;
+      const newId = generateId('grd');
+      const payload: Record<string, unknown> = {
+        subjectId: mappedSubjectId,
+        periodId: mappedPeriodId,
+        maxGrade: Math.max(0.01, Number(g.maxGrade) || 20),
+        type: g.type || 'Control',
+        date: g.date || new Date().toISOString(),
+        isOfficial: false,
+        enteredByUid: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (g.name) payload.name = g.name.slice(0, 120);
+      if (typeof g.grade === 'number' && !isNaN(g.grade)) payload.grade = g.grade;
+      if (g.comment) payload.comment = g.comment.slice(0, 500);
+      if (typeof g.bonus === 'number' && !isNaN(g.bonus)) payload.bonus = g.bonus;
+      batch.set(doc(db, 'academicProfiles', profileId, 'grades', newId), payload);
+      importedGrades++;
+    });
+
+    batch.update(doc(db, 'accounts', uid), {
+      hasMigratedLocal: true,
+      onboardingComplete:
+        snapshot.periods.length > 0 && snapshot.subjects.length > 0 && importedGrades > 0,
+      updatedAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+
+    // Preserve a backup copy before clearing legacy keys
+    localStorage.setItem(
+      'trimo_migrated_backup',
+      JSON.stringify({
+        migratedAt: new Date().toISOString(),
+        profileId,
+        periods: snapshot.periods,
+        subjects: snapshot.subjects,
+        grades: snapshot.grades,
+      })
+    );
+    localStorage.removeItem('periods');
+    localStorage.removeItem('subjects');
+    localStorage.removeItem('grades');
+    localStorage.removeItem('activePeriodId');
+
+    return {
+      importedPeriods: snapshot.periods.length,
+      importedSubjects: snapshot.subjects.length,
+      importedGrades,
+    };
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.WRITE, `academicProfiles/${profileId}`);
+  }
+}
