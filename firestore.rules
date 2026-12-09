@@ -112,7 +112,7 @@ service cloud.firestore {
       return isVerifiedUser() && (
         !exists(accountPath(request.auth.uid)) ||
         !('accountStatus' in get(accountPath(request.auth.uid)).data) ||
-        get(accountPath(request.auth.uid)).data.accountStatus == 'active'
+        get(accountPath(request.auth.uid)).data.accountStatus in ['active', 'pending_validation']
       );
     }
 
@@ -191,6 +191,17 @@ service cloud.firestore {
     function isFamilyOwner(familyId) {
       return isFamilyMember(familyId)
         && get(familyMemberPath(familyId, request.auth.uid)).data.role == 'parent_owner';
+    }
+
+    function isFamilyOwnerAfter(familyId) {
+      return isVerifiedUser()
+        && isValidId(familyId)
+        && (
+          isFamilyOwner(familyId) ||
+          (existsAfter(familyMemberPath(familyId, request.auth.uid))
+            && getAfter(familyMemberPath(familyId, request.auth.uid)).data.status == 'active'
+            && getAfter(familyMemberPath(familyId, request.auth.uid)).data.role == 'parent_owner')
+        );
     }
 
     function familyStudentLinkPath(parentUid, profileId) {
@@ -1362,15 +1373,15 @@ service cloud.firestore {
     match /academicProfiles/{profileId} {
       allow get: if isValidId(profileId) && canReadProfileData(profileId, existing());
       allow list: if isVerifiedUser() && (
-        ('studentAccountUid' in existing() && existing().studentAccountUid == request.auth.uid) ||
+        existing().studentAccountUid == request.auth.uid ||
         (existing().managementOwnerType == 'student' && existing().managementOwnerId == request.auth.uid) ||
-        (existing().managementOwnerType == 'family' && isFamilyMember(existing().managementOwnerId)) ||
-        ('schoolId' in existing() && existing().schoolId != null && isSchoolMember(existing().schoolId)) ||
         hasPlatformPermission('view_users') ||
         hasPlatformPermission('manage_users') ||
         hasPlatformPermission('view_statistics') ||
-        ('studentAccountUid' in existing() && existing().studentAccountUid != null && hasActiveSupportGrant(existing().studentAccountUid)) ||
-        ('createdByUid' in existing() && hasActiveSupportGrant(existing().createdByUid))
+        isSchoolMember(existing().schoolId) ||
+        (existing().managementOwnerType == 'family' && isFamilyMember(existing().managementOwnerId)) ||
+        hasActiveSupportGrant(existing().studentAccountUid) ||
+        hasActiveSupportGrant(existing().createdByUid)
       );
 
       allow create: if isValidId(profileId)
@@ -1387,7 +1398,7 @@ service cloud.firestore {
                 && ('studentAccountUid' in incoming()) && incoming().studentAccountUid == request.auth.uid
                 && (!('schoolId' in incoming()) || incoming().schoolId == null)) ||
               (incoming().managementOwnerType == 'family'
-                && isFamilyOwner(incoming().managementOwnerId)
+                && isFamilyOwnerAfter(incoming().managementOwnerId)
                 && (!('schoolId' in incoming()) || incoming().schoolId == null)
                 && existsAfter(familyStudentLinkPath(request.auth.uid, profileId))) ||
               (incoming().managementOwnerType == 'school'
@@ -1912,9 +1923,9 @@ service cloud.firestore {
       );
       allow list: if isVerifiedUser() && (
         existing().parentUid == request.auth.uid ||
-        ('schoolId' in existing() && existing().schoolId != null && isSchoolMember(existing().schoolId)) ||
         hasPlatformPermission('view_users') ||
         hasPlatformPermission('manage_users') ||
+        isSchoolMember(existing().schoolId) ||
         hasActiveSupportGrant(existing().parentUid)
       );
       allow create: if isValidId(linkId)
@@ -1924,12 +1935,12 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
-          // Autonomous family owner creating child link
+          // Autonomous family owner creating child link (including atomic new family + first child batch)
           (isActiveAccount()
             && incoming().accessMode == 'manage'
             && incoming().parentUid == request.auth.uid
             && ('familyId' in incoming()) && incoming().familyId != null
-            && isFamilyOwner(incoming().familyId)) ||
+            && isFamilyOwnerAfter(incoming().familyId)) ||
           // School admin/staff creating read-only link
           (isActiveAccount()
             && incoming().accessMode == 'read_only'
@@ -1979,10 +1990,10 @@ service cloud.firestore {
         hasPlatformPermission('manage_users')
       );
       allow list: if isVerifiedUser() && (
-        ('parentUid' in existing() && existing().parentUid == request.auth.uid) ||
-        isSchoolMember(existing().schoolId) ||
+        existing().parentUid == request.auth.uid ||
         hasPlatformPermission('view_users') ||
-        hasPlatformPermission('manage_users')
+        hasPlatformPermission('manage_users') ||
+        isSchoolMember(existing().schoolId)
       );
       allow create: if isValidId(linkId)
         && isVerifiedUser()
@@ -2045,10 +2056,10 @@ service cloud.firestore {
       );
       allow list: if isVerifiedUser() && (
         existing().createdByUid == request.auth.uid ||
-        ('schoolId' in existing() && existing().schoolId != null && isSchoolAdminOrStaff(existing().schoolId)) ||
-        ('familyId' in existing() && existing().familyId != null && isFamilyOwner(existing().familyId)) ||
         hasPlatformPermission('view_users') ||
-        hasPlatformPermission('manage_users')
+        hasPlatformPermission('manage_users') ||
+        isSchoolAdminOrStaff(existing().schoolId) ||
+        isFamilyOwner(existing().familyId)
       );
       allow create: if isValidId(inviteId)
         && isValidInvitation(incoming())
