@@ -259,9 +259,7 @@ service cloud.firestore {
       return isVerifiedUser() && (
         isActiveAccount() ||
         (exists(accountPath(request.auth.uid))
-          && get(accountPath(request.auth.uid)).data.accountStatus == 'pending_validation'
-          && (!('activeRegistrationRequestId' in get(accountPath(request.auth.uid)).data)
-            || get(accountPath(request.auth.uid)).data.activeRegistrationRequestId == null))
+          && get(accountPath(request.auth.uid)).data.accountStatus == 'pending_validation')
       );
     }
 
@@ -1235,15 +1233,10 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
-          // Root owner or existing platform operator initializes an active account
-          ((isRootOwner() || exists(platformAdminPath(uid)))
-            && isOwner(uid)
-            && (!('accountStatus' in incoming()) || incoming().accountStatus == 'active')) ||
-          // New public user account starts locked in pending_validation until Super Admin approval
+          // Automatic active account creation for any verified user
           (isOwner(uid)
-            && ('accountStatus' in incoming())
-            && incoming().accountStatus == 'pending_validation') ||
-          // Operator provisions account during approval
+            && (!('accountStatus' in incoming()) || incoming().accountStatus == 'active')) ||
+          // Operator provisions account
           hasPlatformPermission('manage_users')
         );
       allow update: if isValidId(uid)
@@ -1259,15 +1252,15 @@ service cloud.firestore {
             && hasSameOptionalField('accountStatus')
             && hasSameOptionalField('suspensionReason')
             && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'preferredLanguage', 'theme', 'onboardingComplete', 'hasMigratedLocal', 'primarySpaceHint', 'activeRegistrationRequestId', 'updatedAt'])) ||
-          // Pending validation applicant may link their submitted registrationRequestId or update UI language/theme
-          (isOwner(uid)
-            && hasSameOptionalField('accountStatus')
-            && hasSameOptionalField('suspensionReason')
-            && incoming().diff(existing()).affectedKeys().hasOnly(['preferredLanguage', 'theme', 'primarySpaceHint', 'activeRegistrationRequestId', 'updatedAt'])) ||
-          // Pending validation user with NO unapproved registration dossier activates account atomically via valid invitation claim
+          // Automatic activation for any legacy pending_validation account not suspended/rejected
           (isOwner(uid)
             && existing().accountStatus == 'pending_validation'
-            && (!('activeRegistrationRequestId' in existing()) || existing().activeRegistrationRequestId == null)
+            && ('accountStatus' in incoming()) && incoming().accountStatus == 'active'
+            && hasSameOptionalField('suspensionReason')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['accountStatus', 'updatedAt'])) ||
+          // Pending validation user activates account atomically via valid invitation claim
+          (isOwner(uid)
+            && existing().accountStatus == 'pending_validation'
             && ('accountStatus' in incoming()) && incoming().accountStatus == 'active'
             && hasSameOptionalField('suspensionReason')
             && ('lastClaimedInviteId' in incoming()) && incoming().lastClaimedInviteId != null

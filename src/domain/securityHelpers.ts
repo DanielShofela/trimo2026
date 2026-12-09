@@ -115,17 +115,10 @@ export function canAccountClaimInvitation(params: {
   accountStatus?: AccountStatus;
   activeRegistrationRequestId?: string | null;
   latestRegistrationStatus?: RegistrationStatus | null;
-}): { allowed: boolean; reasonCode?: 'ACCOUNT_BLOCKED' | 'REGISTRATION_APPROVAL_REQUIRED' } {
+}): { allowed: boolean; reasonCode?: 'ACCOUNT_BLOCKED' } {
   const status = params.accountStatus || 'active';
   if (status === 'rejected' || status === 'suspended') {
     return { allowed: false, reasonCode: 'ACCOUNT_BLOCKED' };
-  }
-  if (
-    status === 'pending_validation' &&
-    params.activeRegistrationRequestId &&
-    params.latestRegistrationStatus !== 'APPROVED'
-  ) {
-    return { allowed: false, reasonCode: 'REGISTRATION_APPROVAL_REQUIRED' };
   }
   return { allowed: true };
 }

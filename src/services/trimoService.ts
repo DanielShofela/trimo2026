@@ -98,7 +98,18 @@ export async function ensureAccountDocuments(
   try {
     const snap = await getDoc(accountRef);
     if (snap.exists()) {
-      const data = snap.data() as AccountProfile;
+      let data = snap.data() as AccountProfile;
+      if (data.accountStatus === 'pending_validation' && !data.suspensionReason) {
+        try {
+          await updateDoc(accountRef, {
+            accountStatus: 'active',
+            updatedAt: serverTimestamp(),
+          });
+          data = { ...data, accountStatus: 'active' };
+        } catch {
+          // non-fatal if offline; rules permit activation once online
+        }
+      }
       // Ensure PII doc exists too
       const piiSnap = await getDoc(piiRef);
       if (!piiSnap.exists()) {
@@ -111,20 +122,7 @@ export async function ensureAccountDocuments(
       return data;
     }
 
-    const isBootstrapOperator =
-      (user.email || '').toLowerCase() === 'digitalsoutien@gmail.com';
-    let isDelegatedOperator = false;
-    if (!isBootstrapOperator) {
-      try {
-        const adminSnap = await getDoc(doc(db, 'platformAdmins', user.uid));
-        isDelegatedOperator = adminSnap.exists();
-      } catch {
-        isDelegatedOperator = false;
-      }
-    }
-
-    const initialAccountStatus =
-      isBootstrapOperator || isDelegatedOperator ? ('active' as const) : ('pending_validation' as const);
+    const initialAccountStatus = 'active' as const;
 
     const displayName =
       (user.displayName && user.displayName.trim().slice(0, 120)) ||

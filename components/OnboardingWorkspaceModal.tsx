@@ -15,6 +15,8 @@ interface OnboardingWorkspaceModalProps {
   autonomousProfile: AcademicProfile | null;
   account?: AccountProfile | null;
   latestRequest?: RegistrationRequest | null;
+  initialChoice?: SetupChoice;
+  hideInviteOption?: boolean;
   canClose: boolean;
   onClose?: () => void;
   onCompleted: (result: { space: 'student' | 'family' | 'school'; profileId?: string; schoolId?: string }) => void;
@@ -28,12 +30,14 @@ const OnboardingWorkspaceModal: React.FC<OnboardingWorkspaceModalProps> = ({
   autonomousProfile,
   account = null,
   latestRequest = null,
+  initialChoice = 'menu',
+  hideInviteOption = false,
   canClose,
   onClose,
   onCompleted,
   t,
 }) => {
-  const [choice, setChoice] = useState<SetupChoice>('menu');
+  const [choice, setChoice] = useState<SetupChoice>(initialChoice);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -208,15 +212,17 @@ const OnboardingWorkspaceModal: React.FC<OnboardingWorkspaceModalProps> = ({
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">{t.roleSchoolDesc}</p>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setChoice('invite')}
-            className="text-left p-5 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-blue-500 dark:hover:border-blue-400 transition-colors bg-slate-50/50 dark:bg-slate-900/30"
-          >
-            <Ticket size={24} className="text-amber-600 dark:text-amber-400 mb-3" />
-            <h3 className="font-bold text-slate-900 dark:text-slate-100">{t.roleInviteTitle}</h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">{t.roleInviteDesc}</p>
-          </button>
+          {!hideInviteOption && (
+            <button
+              type="button"
+              onClick={() => setChoice('invite')}
+              className="text-left p-5 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-blue-500 dark:hover:border-blue-400 transition-colors bg-slate-50/50 dark:bg-slate-900/30"
+            >
+              <Ticket size={24} className="text-amber-600 dark:text-amber-400 mb-3" />
+              <h3 className="font-bold text-slate-900 dark:text-slate-100">{t.roleInviteTitle}</h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">{t.roleInviteDesc}</p>
+            </button>
+          )}
         </div>
       )}
 

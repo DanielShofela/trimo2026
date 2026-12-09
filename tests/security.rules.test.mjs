@@ -92,11 +92,11 @@ test('8. Part 1 Registration requests enforce verified PENDING submission, appli
   assert.match(rulesText, /match \/registrationRequests\/\{requestId\}[\s\S]*allow delete: if false;/);
 });
 
-test('9. Pending validation accounts cannot self-activate in accounts collection', () => {
-  assert.match(rulesText, /incoming\(\)\.accountStatus == 'pending_validation'/);
+test('9. Accounts allow automatic active account creation by verified owner while preventing suspension/admin tampering', () => {
+  assert.match(rulesText, /\(isOwner\(uid\)[\s\S]*\(!\('accountStatus' in incoming\(\)\) \|\| incoming\(\)\.accountStatus == 'active'\)\)/);
   assert.match(
     rulesText,
-    /hasSameOptionalField\('accountStatus'\)[\s\S]*incoming\(\)\.diff\(existing\(\)\)\.affectedKeys\(\)\.hasOnly\(\['preferredLanguage', 'theme', 'primarySpaceHint', 'activeRegistrationRequestId', 'updatedAt'\]\)/
+    /hasSameOptionalField\('accountStatus'\)[\s\S]*incoming\(\)\.diff\(existing\(\)\)\.affectedKeys\(\)\.hasOnly\(\['displayName', 'preferredLanguage', 'theme', 'onboardingComplete', 'hasMigratedLocal', 'primarySpaceHint', 'activeRegistrationRequestId', 'updatedAt'\]\)/
   );
 });
 
@@ -126,11 +126,11 @@ test('12. Part 2-4 subcollections (components, exams, teachingUnits, years, regu
   }
 });
 
-test('13. Invitation and token index rules enforce non-listable tokens, case-insensitive email match, active school, and dossier gate', () => {
+test('13. Invitation and token index rules enforce non-listable tokens, case-insensitive email match, and active school', () => {
   assert.match(rulesText, /match \/inviteTokenIndex\/\{tokenHash\}[\s\S]*allow list: if false;/);
   assert.match(rulesText, /existing\(\)\.targetEmail\.lower\(\) == request\.auth\.token\.email\.lower\(\)/);
   assert.match(rulesText, /match \/invitations\/\{inviteId\}[\s\S]*isSchoolActive\(existing\(\)\.schoolId\)/);
-  assert.match(rulesText, /!\('activeRegistrationRequestId' in existing\(\)\) \|\| existing\(\)\.activeRegistrationRequestId == null/);
+  assert.match(rulesText, /isAccountEligibleForInviteClaim\(\)/);
 });
 
 

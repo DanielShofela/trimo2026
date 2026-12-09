@@ -3,7 +3,6 @@ import { User } from 'firebase/auth';
 import {
   ArrowLeft,
   Building2,
-  ClipboardCheck,
   FileCheck2,
   GitBranch,
   KeyRound,
@@ -26,7 +25,6 @@ import {
   InvitationTargetType,
   Language,
   PlatformGlobalConfig,
-  RegistrationRequest,
   SystemAnnouncement,
   Theme,
 } from '../../types';
@@ -46,14 +44,11 @@ import SuperAdminRolesView from './SuperAdminRolesView';
 import SuperAdminConfigView from './SuperAdminConfigView';
 import SuperAdminSupportView from './SuperAdminSupportView';
 import SuperAdminAuditView from './SuperAdminAuditView';
-import SuperAdminRegistrationsView from './SuperAdminRegistrationsView';
 import InvitationDashboardPanel from '../InvitationDashboardPanel';
-import { subscribeAllRegistrationRequests } from '../../src/services/registrationService';
 import { issueInvitation, subscribeAllPlatformInvitations } from '../../src/services/trimoService';
 
 export type SuperAdminSection =
   | 'dashboard'
-  | 'registrations'
   | 'invitations'
   | 'schools'
   | 'users'
@@ -106,7 +101,6 @@ const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   const t = translations[language];
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<PlatformSnapshot>(EMPTY_SNAPSHOT);
-  const [registrationRequests, setRegistrationRequests] = useState<RegistrationRequest[]>([]);
   const [platformInvitations, setPlatformInvitations] = useState<Invitation[]>([]);
   const [loading, setLoading] = useState(true);
   const loginLoggedRef = useRef(false);
@@ -147,12 +141,6 @@ const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
       visible: boolean;
     }> = [
       { id: 'dashboard', label: t.superAdmin.nav.dashboard, icon: LayoutDashboard, visible: canStats },
-      {
-        id: 'registrations',
-        label: language === 'fr' ? 'Inscriptions' : 'Registrations',
-        icon: ClipboardCheck,
-        visible: canUsers || canSchools,
-      },
       {
         id: 'invitations',
         label: language === 'fr' ? 'Invitations' : 'Invitations',
@@ -218,10 +206,8 @@ const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
     };
 
     void bootstrapAndAudit();
-    const unsubRegs = subscribeAllRegistrationRequests(setRegistrationRequests);
     const unsubInvs = subscribeAllPlatformInvitations(setPlatformInvitations);
     return () => {
-      unsubRegs();
       unsubInvs();
     };
   }, [privilege, user, refreshData]);
@@ -438,21 +424,6 @@ const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
         <main className="flex-1 p-4 lg:p-6 overflow-y-auto">
           {activeSection === 'dashboard' && (
             <SuperAdminDashboard language={language} snapshot={snapshot} />
-          )}
-          {activeSection === 'registrations' && (
-            <SuperAdminRegistrationsView
-              language={language}
-              actorUid={user.uid}
-              actorName={displayName}
-              actorRole={privilege.role}
-              requests={registrationRequests}
-              canManage={
-                privilege.role === 'root_owner' ||
-                privilege.permissions.includes('manage_users') ||
-                privilege.permissions.includes('manage_schools')
-              }
-              onRefresh={() => void refreshData()}
-            />
           )}
           {activeSection === 'invitations' && (
             <div className="space-y-6">

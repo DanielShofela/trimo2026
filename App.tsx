@@ -17,7 +17,6 @@ import {
   Period,
   PlatformGlobalConfig,
   PlatformNotification,
-  RegistrationRequest,
   SchoolPeriodTemplate,
   SchoolSubjectTemplate,
   Simulation,
@@ -41,8 +40,6 @@ import Logo from './components/Logo';
 import ChronoFlowFAB from './components/ChronoFlowFAB';
 import AuthScreen from './components/AuthScreen';
 import OnboardingWorkspaceModal from './components/OnboardingWorkspaceModal';
-import RegistrationWizard from './components/RegistrationWizard';
-import WaitingRoomScreen from './components/WaitingRoomScreen';
 import SpaceSelectionScreen from './components/SpaceSelectionScreen';
 import SchoolWorkspace from './components/SchoolWorkspace';
 import ParentWorkspaceBar from './components/ParentWorkspaceBar';
@@ -96,7 +93,6 @@ import {
 import {
   markNotificationRead,
   subscribeMyNotifications,
-  subscribeMyRegistrationRequests,
 } from './src/services/registrationService';
 import {
   DEFAULT_PLATFORM_CONFIG,
@@ -214,17 +210,12 @@ const App: React.FC = () => {
   const [activeBreakGlassSessions, setActiveBreakGlassSessions] = useState<SupportSession[]>([]);
   const [isSupportModalOpen, setIsSupportModalOpen] = useState(false);
 
-  // Registration & Notification states (Part 1)
-  const [myRegistrationRequests, setMyRegistrationRequests] = useState<RegistrationRequest[]>([]);
-  const [registrationsReady, setRegistrationsReady] = useState(false);
-  const [isCompletingRegistration, setIsCompletingRegistration] = useState(false);
+  // Notification states
   const [myNotifications, setMyNotifications] = useState<PlatformNotification[]>([]);
   const [isNotifDropdownOpen, setIsNotifDropdownOpen] = useState(false);
 
   // Strict Auth -> Space Selection -> Workspace routing & /invite/accept?token=... preservation
-  const [activeView, setActiveView] = useState<
-    'space_selection' | 'workspace' | 'registration' | 'waiting_room'
-  >('space_selection');
+  const [activeView, setActiveView] = useState<'space_selection' | 'workspace'>('space_selection');
   const [pendingInviteToken, setPendingInviteToken] = useState<string | null>(() => {
     const fromUrl = extractInviteTokenFromUrl(window.location);
     if (fromUrl) {
@@ -330,10 +321,7 @@ const App: React.FC = () => {
         setPlatformPrivilege(null);
         setPrivilegeReady(true);
         setActiveBreakGlassSessions([]);
-        setMyRegistrationRequests([]);
         setMyNotifications([]);
-        setRegistrationsReady(false);
-        setIsCompletingRegistration(false);
         setActiveView('space_selection');
         setLinksReady(false);
       }
@@ -345,14 +333,12 @@ const App: React.FC = () => {
   useEffect(() => {
     if (!authUser || !authUser.emailVerified) {
       setPrivilegeReady(true);
-      setRegistrationsReady(true);
       return;
     }
 
     let active = true;
     setLinksReady(false);
     setPrivilegeReady(false);
-    setRegistrationsReady(false);
 
     ensureAccountDocuments(authUser, { language, theme, consentStatus }).then((acc) => {
       if (!active) return;
@@ -379,12 +365,6 @@ const App: React.FC = () => {
     const unsubSupportSessions = subscribeTargetSupportSessions(authUser.uid, (sessions) => {
       if (!active) return;
       setActiveBreakGlassSessions(sessions);
-    });
-
-    const unsubRegistrations = subscribeMyRegistrationRequests(authUser.uid, (reqs) => {
-      if (!active) return;
-      setMyRegistrationRequests(reqs);
-      setRegistrationsReady(true);
     });
 
     const unsubNotifications = subscribeMyNotifications(authUser.uid, (notifs) => {
@@ -415,7 +395,6 @@ const App: React.FC = () => {
       active = false;
       unsubAccount();
       unsubSupportSessions();
-      unsubRegistrations();
       unsubNotifications();
       unsubLinks();
     };
@@ -1286,79 +1265,12 @@ const App: React.FC = () => {
     );
   }
 
-  const latestRequest = myRegistrationRequests[0] || null;
-
-  // Wait for account links & registration data before presenting Space Selection
-  if (!linksReady || !registrationsReady || !privilegeReady) {
+  // Wait for account links & privilege before presenting Space Selection
+  if (!linksReady || !privilegeReady) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-900 flex items-center justify-center">
         <div className="w-8 h-8 border-4 border-blue-600 border-t-transparent rounded-full animate-spin" />
       </div>
-    );
-  }
-
-  // Dedicated Pre-registration Wizard View (explicitly launched from Space Selection)
-  if (activeView === 'registration') {
-    return (
-      <>
-        <RegistrationWizard
-          user={authUser}
-          language={language}
-          theme={theme}
-          onToggleLanguage={() => handleLanguageChange(language === 'fr' ? 'en' : 'fr')}
-          onToggleTheme={() => handleThemeChange(theme === 'dark' ? 'light' : 'dark')}
-          globalConfig={globalConfig}
-          existingRequestToComplete={isCompletingRegistration ? latestRequest : null}
-          onSubmitted={() => {
-            setIsCompletingRegistration(false);
-            setActiveView('waiting_room');
-          }}
-          onCancelComplete={() => {
-            setIsCompletingRegistration(false);
-            setActiveView('space_selection');
-          }}
-        />
-        <OfflineIndicator t={t} />
-      </>
-    );
-  }
-
-  // Dedicated Waiting Room View
-  if (activeView === 'waiting_room' && latestRequest) {
-    return (
-      <>
-        <WaitingRoomScreen
-          user={authUser}
-          language={language}
-          theme={theme}
-          onToggleLanguage={() => handleLanguageChange(language === 'fr' ? 'en' : 'fr')}
-          onToggleTheme={() => handleThemeChange(theme === 'dark' ? 'light' : 'dark')}
-          request={latestRequest}
-          notifications={myNotifications}
-          globalConfig={globalConfig}
-          onCompleteApplication={() => {
-            setIsCompletingRegistration(true);
-            setActiveView('registration');
-          }}
-          onOpenContactSupport={() => setIsSupportModalOpen(true)}
-          onRefreshStatus={() => {
-            void authUser.getIdToken(true);
-            void refreshProfiles();
-          }}
-          onBackToSpaces={() => setActiveView('space_selection')}
-        />
-        <SupportWidgetModal
-          isOpen={isSupportModalOpen}
-          onClose={() => setIsSupportModalOpen(false)}
-          language={language}
-          uid={authUser.uid}
-          displayName={account?.displayName || authUser.email || 'Utilisateur'}
-          email={authUser.email}
-          activeSpace={activeSpace}
-          activeBreakGlassSessions={activeBreakGlassSessions}
-        />
-        <OfflineIndicator t={t} />
-      </>
     );
   }
 
@@ -1375,7 +1287,6 @@ const App: React.FC = () => {
           familyChildProfiles={familyChildProfiles}
           autonomousStudentProfile={autonomousStudentProfile}
           platformPrivilege={platformPrivilege}
-          latestRequest={latestRequest}
           notifications={myNotifications}
           globalConfig={globalConfig}
           pendingInviteToken={pendingInviteToken}
@@ -1391,12 +1302,8 @@ const App: React.FC = () => {
             }
             setActiveView('workspace');
           }}
+          onWorkspaceCreated={handleWorkspaceCompleted}
           onOpenSuperAdmin={navigateToSuperAdmin}
-          onOpenRegistrationWizard={(completeExisting) => {
-            setIsCompletingRegistration(Boolean(completeExisting));
-            setActiveView('registration');
-          }}
-          onOpenWaitingRoom={() => setActiveView('waiting_room')}
           onOpenSupport={() => setIsSupportModalOpen(true)}
           onMarkNotificationRead={(id) => {
             void markNotificationRead(id);
@@ -2004,7 +1911,6 @@ const App: React.FC = () => {
                 childProfiles={familyChildProfiles}
                 activeProfile={activeProfile}
                 account={account}
-                latestRequest={latestRequest}
                 language={language}
                 validityHours={globalConfig.invitationValidityHours}
                 onSelectProfile={(id) => {
@@ -2099,7 +2005,6 @@ const App: React.FC = () => {
               user={authUser}
               autonomousProfile={autonomousStudentProfile}
               account={account}
-              latestRequest={latestRequest}
               canClose={true}
               onClose={() => setIsWorkspaceModalOpen(false)}
               onCompleted={handleWorkspaceCompleted}

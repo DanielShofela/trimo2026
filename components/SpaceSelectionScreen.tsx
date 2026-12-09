@@ -10,7 +10,6 @@ import {
   Language,
   PlatformGlobalConfig,
   PlatformNotification,
-  RegistrationRequest,
   Theme,
   WorkspaceSpace,
 } from '../types';
@@ -21,18 +20,18 @@ import {
 } from '../src/services/trimoService';
 import { canAccountClaimInvitation } from '../src/domain/securityHelpers';
 import Logo from './Logo';
+import OnboardingWorkspaceModal from './OnboardingWorkspaceModal';
 import {
   ArrowRight,
   Bell,
   Building2,
   CheckCircle2,
-  ClipboardCheck,
-  Clock,
   GraduationCap,
   KeyRound,
   LifeBuoy,
   LogOut,
   Moon,
+  Plus,
   ShieldAlert,
   ShieldCheck,
   Sun,
@@ -50,7 +49,6 @@ interface SpaceSelectionScreenProps {
   familyChildProfiles: AcademicProfile[];
   autonomousStudentProfile: AcademicProfile | null;
   platformPrivilege: ResolvedOperatorPrivilege | null;
-  latestRequest: RegistrationRequest | null;
   notifications: PlatformNotification[];
   globalConfig: PlatformGlobalConfig;
   pendingInviteToken: string | null;
@@ -59,9 +57,12 @@ interface SpaceSelectionScreenProps {
   onToggleLanguage: () => void;
   onToggleTheme: () => void;
   onSelectSpace: (space: WorkspaceSpace, schoolId?: string) => void;
+  onWorkspaceCreated: (result: {
+    space: WorkspaceSpace;
+    profileId?: string;
+    schoolId?: string;
+  }) => Promise<void> | void;
   onOpenSuperAdmin: () => void;
-  onOpenRegistrationWizard: (completeExisting?: boolean) => void;
-  onOpenWaitingRoom: () => void;
   onOpenSupport: () => void;
   onMarkNotificationRead: (id: string) => void;
   onSignOut: () => void;
@@ -83,7 +84,6 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
   familyChildProfiles,
   autonomousStudentProfile,
   platformPrivilege,
-  latestRequest,
   notifications,
   pendingInviteToken,
   language,
@@ -91,9 +91,8 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
   onToggleLanguage,
   onToggleTheme,
   onSelectSpace,
+  onWorkspaceCreated,
   onOpenSuperAdmin,
-  onOpenRegistrationWizard,
-  onOpenWaitingRoom,
   onOpenSupport,
   onMarkNotificationRead,
   onSignOut,
@@ -107,6 +106,9 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
   const [claiming, setClaiming] = useState(false);
   const [preview, setPreview] = useState<InvitationPreview | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [createModalChoice, setCreateModalChoice] = useState<
+    'menu' | 'student' | 'family' | 'school' | null
+  >(null);
   const [claimedResult, setClaimedResult] = useState<{
     targetType: InvitationTargetType;
     profileId?: string;
@@ -117,8 +119,6 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
 
   const eligibility = canAccountClaimInvitation({
     accountStatus: account?.accountStatus,
-    activeRegistrationRequestId: account?.activeRegistrationRequestId,
-    latestRegistrationStatus: latestRequest?.status || null,
   });
 
   const translateInviteError = (codeOrMsg?: string | null): string => {
@@ -140,7 +140,7 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
     verifyInvitationPreview(
       user,
       { token: pendingInviteToken },
-      { account, latestRequest }
+      { account }
     )
       .then((res) => {
         if (!cancelled) setPreview(res);
@@ -154,7 +154,7 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [pendingInviteToken, user.uid, account?.accountStatus, account?.activeRegistrationRequestId, latestRequest?.status]);
+  }, [pendingInviteToken, user.uid, account?.accountStatus]);
 
   const handleVerifyCode = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -169,7 +169,7 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
       const res = await verifyInvitationPreview(
         user,
         { code: trimmed },
-        { account, latestRequest }
+        { account }
       );
       setPreview(res);
     } catch (err: any) {
@@ -189,7 +189,7 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
         user,
         claimInput,
         autonomousStudentProfile,
-        { account, latestRequest }
+        { account }
       );
       await onInvitationClaimed(res);
       setClaimedResult({
@@ -348,13 +348,25 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
 
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-8 space-y-8">
         {/* Title */}
-        <div className="space-y-2">
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-            {t.chooseSpaceTitle}
-          </h1>
-          <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400 max-w-2xl">
-            {t.chooseSpaceSubtitle}
-          </p>
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="space-y-1.5">
+            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+              {t.chooseSpaceTitle}
+            </h1>
+            <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400 max-w-2xl">
+              {t.chooseSpaceSubtitle}
+            </p>
+          </div>
+          {totalAccessibleSpaces > 0 && (
+            <button
+              type="button"
+              onClick={() => setCreateModalChoice('menu')}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 text-white text-xs sm:text-sm font-bold hover:bg-blue-700 shrink-0 self-start sm:self-auto"
+            >
+              <Plus size={16} />
+              {t.createNewSpaceBtn}
+            </button>
+          )}
         </div>
 
         {/* Success banner after claiming an invitation */}
@@ -576,78 +588,64 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
               )}
             </div>
           ) : (
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-5">
               <div className="space-y-1">
-                <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
                   {t.noSpacesYetTitle}
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
                   {t.noSpacesYetDesc}
                 </p>
               </div>
-              {!latestRequest ? (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <button
                   type="button"
-                  onClick={() => onOpenRegistrationWizard(false)}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 shrink-0"
+                  onClick={() => setCreateModalChoice('student')}
+                  className="text-left p-5 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-blue-500 dark:hover:border-blue-400 transition-colors bg-slate-50/70 dark:bg-slate-800/60 flex flex-col justify-between gap-3"
                 >
-                  <ClipboardCheck size={16} />
-                  {t.startPreRegistrationBtn}
+                  <div>
+                    <GraduationCap size={24} className="text-blue-600 dark:text-blue-400 mb-3" />
+                    <h3 className="font-bold text-slate-900 dark:text-white">{t.roleStudentTitle}</h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">{t.roleStudentDesc}</p>
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-600 dark:text-blue-400">
+                    {t.createSpaceButton} <ArrowRight size={14} />
+                  </span>
                 </button>
-              ) : (
+
                 <button
                   type="button"
-                  onClick={onOpenWaitingRoom}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 shrink-0"
+                  onClick={() => setCreateModalChoice('family')}
+                  className="text-left p-5 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-emerald-500 dark:hover:border-emerald-400 transition-colors bg-slate-50/70 dark:bg-slate-800/60 flex flex-col justify-between gap-3"
                 >
-                  <Clock size={16} />
-                  {t.viewWaitingRoomBtn}
+                  <div>
+                    <Users size={24} className="text-emerald-600 dark:text-emerald-400 mb-3" />
+                    <h3 className="font-bold text-slate-900 dark:text-white">{t.roleParentTitle}</h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">{t.roleParentDesc}</p>
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                    {t.createSpaceButton} <ArrowRight size={14} />
+                  </span>
                 </button>
-              )}
+
+                <button
+                  type="button"
+                  onClick={() => setCreateModalChoice('school')}
+                  className="text-left p-5 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-indigo-500 dark:hover:border-indigo-400 transition-colors bg-slate-50/70 dark:bg-slate-800/60 flex flex-col justify-between gap-3"
+                >
+                  <div>
+                    <Building2 size={24} className="text-indigo-600 dark:text-indigo-400 mb-3" />
+                    <h3 className="font-bold text-slate-900 dark:text-white">{t.roleSchoolTitle}</h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">{t.roleSchoolDesc}</p>
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 dark:text-indigo-400">
+                    {t.createSpaceButton} <ArrowRight size={14} />
+                  </span>
+                </button>
+              </div>
             </div>
           )}
         </section>
-
-        {/* Pre-registration administrative dossier status card if user has a submitted/in-review/needs-info/rejected dossier */}
-        {latestRequest && (
-          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
-                <Clock size={20} />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  {t.preRegistrationCardTitle}
-                </h3>
-                <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                  {language === 'fr' ? 'Statut du dossier :' : 'Application status:'}{' '}
-                  <span className="font-bold text-slate-900 dark:text-slate-200">
-                    {latestRequest.status}
-                  </span>{' '}
-                  · {latestRequest.requestedRole.toUpperCase()}
-                </p>
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {latestRequest.status === 'NEEDS_INFO' && (
-                <button
-                  type="button"
-                  onClick={() => onOpenRegistrationWizard(true)}
-                  className="px-3.5 py-2 rounded-lg bg-amber-600 text-white text-xs font-bold hover:bg-amber-700"
-                >
-                  {t.completeRegistrationBtn}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={onOpenWaitingRoom}
-                className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
-              >
-                {t.viewWaitingRoomBtn}
-              </button>
-            </div>
-          </section>
-        )}
 
         {/* REJOINDRE UN ESPACE AVEC UN CODE D'INVITATION */}
         <section className="bg-white dark:bg-slate-900 border-2 border-indigo-200 dark:border-indigo-900/70 rounded-2xl p-6 sm:p-7 shadow-sm space-y-5">
@@ -802,6 +800,27 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
           )}
         </section>
       </main>
+
+      {createModalChoice && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="w-full max-w-3xl">
+            <OnboardingWorkspaceModal
+              user={user}
+              autonomousProfile={autonomousStudentProfile}
+              account={account}
+              initialChoice={createModalChoice}
+              hideInviteOption={true}
+              canClose={true}
+              onClose={() => setCreateModalChoice(null)}
+              onCompleted={async (res) => {
+                setCreateModalChoice(null);
+                await onWorkspaceCreated(res);
+              }}
+              t={t}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -64,25 +64,17 @@ test('3. getEffectiveInvitationStatus resolves pending, claimed, revoked, and ex
   );
 });
 
-test('4. canAccountClaimInvitation blocks rejected/suspended and unapproved dossiers while allowing unblocked pending accounts', () => {
+test('4. canAccountClaimInvitation blocks rejected/suspended accounts while allowing automatic active or legacy pending accounts', () => {
   assert.deepEqual(
     canAccountClaimInvitation({ accountStatus: 'suspended' }),
     { allowed: false, reasonCode: 'ACCOUNT_BLOCKED' }
   );
   assert.deepEqual(
-    canAccountClaimInvitation({
-      accountStatus: 'pending_validation',
-      activeRegistrationRequestId: 'req_1',
-      latestRegistrationStatus: 'PENDING',
-    }),
-    { allowed: false, reasonCode: 'REGISTRATION_APPROVAL_REQUIRED' }
+    canAccountClaimInvitation({ accountStatus: 'rejected' }),
+    { allowed: false, reasonCode: 'ACCOUNT_BLOCKED' }
   );
   assert.deepEqual(
-    canAccountClaimInvitation({
-      accountStatus: 'pending_validation',
-      activeRegistrationRequestId: null,
-      latestRegistrationStatus: null,
-    }),
+    canAccountClaimInvitation({ accountStatus: 'pending_validation' }),
     { allowed: true }
   );
   assert.deepEqual(

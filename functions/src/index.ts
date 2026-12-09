@@ -191,18 +191,12 @@ async function assertInvitationClaimEligibility(uid: string): Promise<{
 }> {
   const accSnap = await db.doc(`accounts/${uid}`).get();
   if (!accSnap.exists) {
-    return { accountStatus: 'pending_validation', wasPendingValidation: true };
+    return { accountStatus: 'active', wasPendingValidation: true };
   }
   const acc = accSnap.data()!;
   const status = String(acc.accountStatus || 'active');
   if (status === 'suspended' || status === 'rejected') {
     throw new HttpsError('permission-denied', 'ACCOUNT_BLOCKED');
-  }
-  if (status === 'pending_validation' && acc.activeRegistrationRequestId) {
-    const reqSnap = await db.doc(`registrationRequests/${acc.activeRegistrationRequestId}`).get();
-    if (!reqSnap.exists || reqSnap.data()?.status !== 'APPROVED') {
-      throw new HttpsError('failed-precondition', 'REGISTRATION_APPROVAL_REQUIRED');
-    }
   }
   return { accountStatus: status, wasPendingValidation: status === 'pending_validation' };
 }
