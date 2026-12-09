@@ -249,10 +249,10 @@ export async function loadAccessibleAcademicProfiles(
   uid: string,
   studentLinks: FamilyStudentLink[]
 ): Promise<AcademicProfile[]> {
-  try {
-    const profileMap = new Map<string, AcademicProfile>();
+  const profileMap = new Map<string, AcademicProfile>();
 
-    // 1. Profiles where user is linked studentAccountUid
+  // 1. Profiles where user is linked studentAccountUid
+  try {
     const studentQuery = query(
       collection(db, 'academicProfiles'),
       where('studentAccountUid', '==', uid),
@@ -262,22 +262,26 @@ export async function loadAccessibleAcademicProfiles(
     studentSnap.docs.forEach((d) => {
       profileMap.set(d.id, { id: d.id, ...(d.data() as Omit<AcademicProfile, 'id'>) });
     });
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.LIST, 'academicProfiles');
+  }
 
-    // 2. Profiles referenced via active familyStudentLinks (autonomous or affiliated parents)
-    const missingIds = studentLinks.map((l) => l.profileId).filter((id) => !profileMap.has(id));
-    await Promise.all(
-      missingIds.map(async (profileId) => {
+  // 2. Profiles referenced via active familyStudentLinks (autonomous or affiliated parents)
+  const missingIds = studentLinks.map((l) => l.profileId).filter((id) => !profileMap.has(id));
+  await Promise.all(
+    missingIds.map(async (profileId) => {
+      try {
         const snap = await getDoc(doc(db, 'academicProfiles', profileId));
         if (snap.exists()) {
           profileMap.set(snap.id, { id: snap.id, ...(snap.data() as Omit<AcademicProfile, 'id'>) });
         }
-      })
-    );
+      } catch (error) {
+        handleFirestoreError(auth, error, OperationType.GET, `academicProfiles/${profileId}`);
+      }
+    })
+  );
 
-    return Array.from(profileMap.values());
-  } catch (error) {
-    handleFirestoreError(auth, error, OperationType.LIST, 'academicProfiles');
-  }
+  return Array.from(profileMap.values());
 }
 
 export async function createAutonomousStudentProfile(

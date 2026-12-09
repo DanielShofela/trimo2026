@@ -104,7 +104,26 @@ service cloud.firestore {
 
     function hasPlatformPermission(perm) {
       return isRootOwner() || (
-        isPlatformAdmin() && perm in get(platformAdminPath(request.auth.uid)).data.permissions
+        isPlatformAdmin() && get(platformAdminPath(request.auth.uid)).data.permissions.hasAny([perm])
+      );
+    }
+
+    function hasAnyPlatformPermission(perms) {
+      return isRootOwner() || (
+        isPlatformAdmin() && get(platformAdminPath(request.auth.uid)).data.permissions.hasAny(perms)
+      );
+    }
+
+    function isSupportOperator() {
+      return isRootOwner() || (
+        isVerifiedUser()
+        && exists(platformAdminPath(request.auth.uid))
+        && get(platformAdminPath(request.auth.uid)).data.status == 'active'
+        && (
+          get(platformAdminPath(request.auth.uid)).data.role == 'platform_support' ||
+          (get(platformAdminPath(request.auth.uid)).data.role == 'platform_admin'
+            && 'manage_support' in get(platformAdminPath(request.auth.uid)).data.permissions)
+        )
       );
     }
 
@@ -123,7 +142,7 @@ service cloud.firestore {
     function hasActiveSupportGrant(targetUid) {
       return isVerifiedUser()
         && isValidId(targetUid)
-        && (isPlatformSupport() || hasPlatformPermission('manage_support'))
+        && isSupportOperator()
         && exists(supportGrantPath(request.auth.uid, targetUid))
         && get(supportGrantPath(request.auth.uid, targetUid)).data.status == 'active'
         && get(supportGrantPath(request.auth.uid, targetUid)).data.mode == 'read_only'
@@ -1371,15 +1390,15 @@ service cloud.firestore {
     // ACADEMIC PROFILES & SUBCOLLECTIONS
     // =========================================================================
     match /academicProfiles/{profileId} {
-      allow get: if isValidId(profileId) && canReadProfileData(profileId, existing());
+      allow get: if isValidId(profileId) && (
+        (resource == null && isActiveParentOfProfile(profileId)) ||
+        (resource != null && canReadProfileData(profileId, existing()))
+      );
       allow list: if isVerifiedUser() && (
         existing().studentAccountUid == request.auth.uid ||
         (existing().managementOwnerType == 'student' && existing().managementOwnerId == request.auth.uid) ||
-        hasPlatformPermission('view_users') ||
-        hasPlatformPermission('manage_users') ||
-        hasPlatformPermission('view_statistics') ||
+        hasAnyPlatformPermission(['view_users', 'manage_users', 'view_statistics']) ||
         isSchoolMember(existing().schoolId) ||
-        (existing().managementOwnerType == 'family' && isFamilyMember(existing().managementOwnerId)) ||
         hasActiveSupportGrant(existing().studentAccountUid) ||
         hasActiveSupportGrant(existing().createdByUid)
       );
