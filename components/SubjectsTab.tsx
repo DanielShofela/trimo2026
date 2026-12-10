@@ -21,11 +21,21 @@ import {
   ArrowUp,
   ArrowDown,
   GitBranch,
+  Shuffle,
 } from 'lucide-react';
 import { translations } from '../translations';
 import ConfirmationModal from './ConfirmationModal';
 import IconPicker, { availableIcons, IconName } from './IconPicker';
-import { computeCompositeSubjectAverage } from '../src/domain/academicEngine';
+import {
+  computeCompositeSubjectAverage,
+  computeCompositeSubjectGoal,
+  parseFlexibleDecimal,
+  resolveEffectiveSubjectGoal,
+} from '../src/domain/academicEngine';
+import {
+  pickUniqueRandomSubjectColor,
+  suggestSubjectIcons,
+} from '../src/domain/subjectPresets';
 
 type Translation = typeof translations.fr;
 
@@ -50,79 +60,19 @@ interface SubjectsTabProps {
   t: Translation;
 }
 
-const iconSuggestions: { [key: string]: IconName } = {
-  math: 'Calculator',
-  calcul: 'Calculator',
-  physique: 'FlaskConical',
-  chimie: 'FlaskConical',
-  science: 'FlaskConical',
-  svt: 'Microscope',
-  biologie: 'Microscope',
-  histoire: 'Landmark',
-  géo: 'Globe',
-  français: 'Pencil',
-  littérature: 'Book',
-  philo: 'Book',
-  langue: 'Languages',
-  anglais: 'Languages',
-  espagnol: 'Languages',
-  allemand: 'Languages',
-  art: 'Palette',
-  dessin: 'Palette',
-  musique: 'Music',
-  sport: 'Dumbbell',
-  eps: 'Dumbbell',
-  informatique: 'Code',
-  techno: 'Code',
-  numérique: 'Code',
-  éco: 'Landmark',
-  ses: 'Landmark',
-  physics: 'FlaskConical',
-  chemistry: 'FlaskConical',
-  biology: 'Microscope',
-  history: 'Landmark',
-  geography: 'Globe',
-  french: 'Languages',
-  english: 'Languages',
-  spanish: 'Languages',
-  german: 'Languages',
-  language: 'Languages',
-  literature: 'Book',
-  philosophy: 'Book',
-  drawing: 'Palette',
-  pe: 'Dumbbell',
-  gym: 'Dumbbell',
-  computer: 'Code',
-  tech: 'Code',
-  code: 'Code',
-  economics: 'Landmark',
-  social: 'Landmark',
-};
-
-const getSuggestedIcon = (name: string): IconName => {
-  const lowerCaseName = name.toLowerCase();
-  const sortedKeywords = Object.keys(iconSuggestions).sort((a, b) => b.length - a.length);
-  for (const keyword of sortedKeywords) {
-    if (lowerCaseName.includes(keyword)) {
-      return iconSuggestions[keyword];
-    }
-  }
-  return 'Book';
-};
-
 interface DraftComponent {
   tempId: string;
   name: string;
-  internalCoefficient: number;
+  internalCoefficient: string;
   goal: string;
   color: string;
 }
 
 const initialFormState = {
   name: '',
-  coefficient: 1,
+  coefficient: '1',
   color: '#3b82f6',
-  goal: 12,
+  goal: '12',
   icon: 'Book' as IconName,
   subjectKind: 'simple' as SubjectKind,
   teachingUnitId: '',
@@ -162,6 +112,9 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
   const [newCompCoef, setNewCompCoef] = useState('1');
   const [newCompGoal, setNewCompGoal] = useState('');
   const [editingComp, setEditingComp] = useState<SubjectComponent | null>(null);
+  const [editingCompName, setEditingCompName] = useState('');
+  const [editingCompCoef, setEditingCompCoef] = useState('1');
+  const [editingCompGoal, setEditingCompGoal] = useState('');
 
   // Convert simple -> composite modal
   const [convertingSubject, setConvertingSubject] = useState<Subject | null>(null);
@@ -171,11 +124,16 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
 
   useEffect(() => {
     if (editingSubject) {
+      const existingComps = subjectComponents.filter((c) => c.subjectId === editingSubject.id);
+      const autoGoal =
+        editingSubject.subjectKind === 'composite'
+          ? computeCompositeSubjectGoal(existingComps)
+          : null;
       setFormData({
         name: editingSubject.name,
-        coefficient: editingSubject.coefficient,
+        coefficient: String(editingSubject.coefficient),
         color: editingSubject.color,
-        goal: editingSubject.goal,
+        goal: String(autoGoal ?? editingSubject.goal),
         icon: (editingSubject.icon as IconName) || 'Book',
         subjectKind: editingSubject.subjectKind || 'simple',
         teachingUnitId: editingSubject.teachingUnitId || '',
@@ -191,16 +149,20 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
       setDraftComponents([]);
       setIsIconManuallySet(false);
     }
-  }, [editingSubject]);
+  }, [editingSubject, subjectComponents]);
+
+  const iconSuggestionResult = useMemo(
+    () => suggestSubjectIcons(formData.name),
+    [formData.name]
+  );
 
   useEffect(() => {
     if (!isFormOpen || isIconManuallySet || editingSubject) return;
-    const suggestedIcon = getSuggestedIcon(formData.name);
-    if (suggestedIcon !== formData.icon) {
-      setFormData((prev) => ({ ...prev, icon: suggestedIcon }));
+    if (iconSuggestionResult.primary !== formData.icon) {
+      setFormData((prev) => ({ ...prev, icon: iconSuggestionResult.primary }));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [formData.name, isFormOpen, isIconManuallySet, editingSubject]);
+  }, [iconSuggestionResult.primary, isFormOpen, isIconManuallySet, editingSubject]);
 
   const compositeCalcBySubject = useMemo(() => {
     const map = new Map<string, ReturnType<typeof computeCompositeSubjectAverage>>();
@@ -210,13 +172,26 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
     return map;
   }, [subjects, grades, subjectComponents]);
 
+  const draftAutoGoal = useMemo(() => {
+    if (formData.subjectKind !== 'composite' || editingSubject) return null;
+    return computeCompositeSubjectGoal(draftComponents);
+  }, [formData.subjectKind, editingSubject, draftComponents]);
+
+  const editingAutoGoal = useMemo(() => {
+    if (formData.subjectKind !== 'composite' || !editingSubject) return null;
+    const existing = subjectComponents.filter((c) => c.subjectId === editingSubject.id);
+    return computeCompositeSubjectGoal(existing);
+  }, [formData.subjectKind, editingSubject, subjectComponents]);
+
+  const effectiveFormAutoGoal = editingSubject ? editingAutoGoal : draftAutoGoal;
+
   const handleInputChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>
   ) => {
     const { name, value } = e.target;
     setFormData((prev) => ({
       ...prev,
-      [name]: name === 'coefficient' || name === 'goal' ? parseFloat(value) : value,
+      [name]: value,
     }));
   };
 
@@ -225,17 +200,35 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
     setFormData((prev) => ({ ...prev, icon: iconName }));
   };
 
+  const handleShuffleColor = () => {
+    const usedColors = [
+      ...subjects
+        .filter((s) => !editingSubject || s.id !== editingSubject.id)
+        .map((s) => s.color),
+      formData.color,
+    ];
+    const nextColor = pickUniqueRandomSubjectColor(usedColors);
+    setFormData((prev) => ({ ...prev, color: nextColor }));
+  };
+
   const handleAddDraftComponent = () => {
-    setDraftComponents((prev) => [
-      ...prev,
-      {
-        tempId: `draft_${Date.now()}_${prev.length}`,
-        name: '',
-        internalCoefficient: 1,
-        goal: '',
-        color: formData.color,
-      },
-    ]);
+    setDraftComponents((prev) => {
+      const nextColor = pickUniqueRandomSubjectColor([
+        ...subjects.map((s) => s.color),
+        formData.color,
+        ...prev.map((d) => d.color),
+      ]);
+      return [
+        ...prev,
+        {
+          tempId: `draft_${Date.now()}_${prev.length}`,
+          name: '',
+          internalCoefficient: '1',
+          goal: '',
+          color: nextColor,
+        },
+      ];
+    });
   };
 
   const handleUpdateDraftComponent = (
@@ -255,7 +248,19 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
     e.preventDefault();
     if (isReadOnly || formData.name.trim() === '') return;
 
-    if (formData.goal < 0 || formData.goal > 20) {
+    const coefNum = parseFlexibleDecimal(formData.coefficient);
+    if (coefNum === null || coefNum < 0.01 || coefNum > 1000) {
+      setFormError(
+        isFr
+          ? 'Le coefficient doit être un nombre valide compris entre 0,01 et 1000.'
+          : 'Coefficient must be a valid number between 0.01 and 1000.'
+      );
+      return;
+    }
+
+    const manualGoalNum = parseFlexibleDecimal(formData.goal);
+    const resolvedGoal = effectiveFormAutoGoal !== null ? effectiveFormAutoGoal : manualGoalNum;
+    if (resolvedGoal === null || resolvedGoal < 0 || resolvedGoal > 20) {
       setFormError(t.goalValidationError);
       return;
     }
@@ -279,19 +284,39 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
         );
         return;
       }
+      for (const d of validDrafts) {
+        const dCoef = parseFlexibleDecimal(d.internalCoefficient);
+        if (dCoef === null || dCoef < 0.01 || dCoef > 1000) {
+          setFormError(
+            isFr
+              ? `Le coefficient de "${d.name.trim()}" doit être compris entre 0,01 et 1000.`
+              : `Coefficient for "${d.name.trim()}" must be between 0.01 and 1000.`
+          );
+          return;
+        }
+        const dGoal = parseFlexibleDecimal(d.goal);
+        if (d.goal.trim() !== '' && (dGoal === null || dGoal < 0 || dGoal > 20)) {
+          setFormError(
+            isFr
+              ? `Le sous-objectif de "${d.name.trim()}" doit être compris entre 0 et 20.`
+              : `Sub-objective for "${d.name.trim()}" must be between 0 and 20.`
+          );
+          return;
+        }
+      }
     }
 
     setFormError(null);
-    const creditsNum = parseFloat(formData.ecueCredits);
+    const creditsNum = parseFlexibleDecimal(formData.ecueCredits);
     const payload: Omit<Subject, 'id'> = {
       name: formData.name.trim(),
-      coefficient: Number(formData.coefficient) || 1,
+      coefficient: coefNum,
       color: formData.color,
-      goal: Number(formData.goal) || 12,
+      goal: resolvedGoal,
       icon: formData.icon,
       subjectKind: formData.subjectKind,
       teachingUnitId: formData.teachingUnitId || null,
-      ecueCredits: !isNaN(creditsNum) && creditsNum >= 0 ? creditsNum : undefined,
+      ecueCredits: creditsNum !== null && creditsNum >= 0 ? creditsNum : undefined,
     };
 
     if (editingSubject) {
@@ -306,13 +331,14 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
         const validDrafts = draftComponents.filter((d) => d.name.trim().length > 0);
         for (let idx = 0; idx < validDrafts.length; idx++) {
           const d = validDrafts[idx];
-          const gNum = parseFloat(d.goal);
+          const cCoef = parseFlexibleDecimal(d.internalCoefficient);
+          const gNum = parseFlexibleDecimal(d.goal);
           await onAddComponent({
             subjectId: createdId,
             name: d.name.trim(),
-            internalCoefficient: Math.max(0.1, Number(d.internalCoefficient) || 1),
+            internalCoefficient: cCoef !== null && cCoef >= 0.01 ? cCoef : 1,
             order: idx,
-            goal: !isNaN(gNum) && gNum >= 0 && gNum <= 20 ? gNum : undefined,
+            goal: gNum !== null && gNum >= 0 && gNum <= 20 ? gNum : undefined,
             color: d.color || formData.color,
           });
         }
@@ -323,22 +349,34 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
   };
 
   const openForm = () => {
+    const existingColors = subjects.map((s) => s.color);
+    const parentColor = pickUniqueRandomSubjectColor(existingColors);
+    const draft0Color = pickUniqueRandomSubjectColor([...existingColors, parentColor]);
+    const draft1Color = pickUniqueRandomSubjectColor([
+      ...existingColors,
+      parentColor,
+      draft0Color,
+    ]);
+
     setEditingSubject(null);
-    setFormData(initialFormState);
+    setFormData({
+      ...initialFormState,
+      color: parentColor,
+    });
     setDraftComponents([
       {
         tempId: 'draft_0',
         name: isFr ? 'Grammaire' : 'Grammar',
-        internalCoefficient: 1,
+        internalCoefficient: '1',
         goal: '',
-        color: '#3b82f6',
+        color: draft0Color,
       },
       {
         tempId: 'draft_1',
         name: isFr ? 'Expression écrite' : 'Written Expression',
-        internalCoefficient: 1,
+        internalCoefficient: '1',
         goal: '',
-        color: '#6366f1',
+        color: draft1Color,
       },
     ]);
     setIsFormOpen(true);
@@ -372,15 +410,19 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
   const handleSaveNewComponent = async (subject: Subject) => {
     if (!onAddComponent || !newCompName.trim()) return;
     const existing = subjectComponents.filter((c) => c.subjectId === subject.id);
-    const coef = parseFloat(newCompCoef.replace(',', '.'));
-    const goal = parseFloat(newCompGoal.replace(',', '.'));
+    const coef = parseFlexibleDecimal(newCompCoef);
+    const goal = parseFlexibleDecimal(newCompGoal);
+    const uniqueCompColor = pickUniqueRandomSubjectColor([
+      ...subjects.map((s) => s.color),
+      ...subjectComponents.map((c) => c.color),
+    ]);
     await onAddComponent({
       subjectId: subject.id,
       name: newCompName.trim(),
-      internalCoefficient: !isNaN(coef) && coef > 0 ? coef : 1,
+      internalCoefficient: coef !== null && coef >= 0.01 ? coef : 1,
       order: existing.length,
-      goal: !isNaN(goal) && goal >= 0 && goal <= 20 ? goal : undefined,
-      color: subject.color,
+      goal: goal !== null && goal >= 0 && goal <= 20 ? goal : undefined,
+      color: uniqueCompColor,
     });
     setAddingCompForSubjectId(null);
     setNewCompName('');
@@ -405,14 +447,14 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
   const handleConfirmConvert = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!convertingSubject || !onConvertToComposite) return;
-    const coef = parseFloat(convertInitialCoef.replace(',', '.'));
+    const coef = parseFlexibleDecimal(convertInitialCoef);
     setConvertBusy(true);
     try {
       await onConvertToComposite(
         convertingSubject,
         convertInitialName.trim() ||
           (isFr ? `${convertingSubject.name} — Tronc commun` : `${convertingSubject.name} — Core`),
-        !isNaN(coef) && coef > 0 ? coef : 1
+        coef !== null && coef >= 0.01 ? coef : 1
       );
       setExpandedSubjectIds((prev) => ({ ...prev, [convertingSubject.id]: true }));
       setConvertingSubject(null);
@@ -558,47 +600,77 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
                   {t.coefficient} ({isFr ? 'bulletin' : 'report'})
                 </label>
                 <input
-                  type="number"
+                  type="text"
+                  inputMode="decimal"
                   id="coefficient"
                   name="coefficient"
                   value={formData.coefficient}
                   onChange={handleInputChange}
-                  min="0.5"
-                  max="20"
-                  step="0.5"
+                  placeholder="Ex: 1,5"
                   className="p-2 border rounded dark:bg-slate-700 dark:border-slate-600 w-full"
                   required
                 />
               </div>
               <div>
-                <label htmlFor="goal" className="block text-sm font-medium mb-1">
-                  {t.goal} (/20)
+                <label htmlFor="goal" className="flex items-center justify-between gap-2 text-sm font-medium mb-1">
+                  <span>{t.goal} (/20)</span>
+                  {effectiveFormAutoGoal !== null && (
+                    <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300">
+                      {isFr ? 'Auto' : 'Auto'}
+                    </span>
+                  )}
                 </label>
                 <input
-                  type="number"
+                  type="text"
+                  inputMode="decimal"
                   id="goal"
                   name="goal"
-                  value={formData.goal}
+                  value={effectiveFormAutoGoal !== null ? String(effectiveFormAutoGoal) : formData.goal}
                   onChange={handleInputChange}
-                  min="0"
-                  max="20"
-                  step="0.5"
-                  className="p-2 border rounded dark:bg-slate-700 dark:border-slate-600 w-full"
+                  readOnly={effectiveFormAutoGoal !== null}
+                  placeholder="Ex: 14,75"
+                  className={`p-2 border rounded dark:border-slate-600 w-full ${
+                    effectiveFormAutoGoal !== null
+                      ? 'bg-indigo-50/70 dark:bg-indigo-950/30 text-indigo-900 dark:text-indigo-100 font-semibold cursor-not-allowed'
+                      : 'dark:bg-slate-700'
+                  }`}
                   required
                 />
+                {formData.subjectKind === 'composite' && (
+                  <p className="text-[11px] text-indigo-600 dark:text-indigo-300 mt-1">
+                    {effectiveFormAutoGoal !== null
+                      ? isFr
+                        ? 'Calculé automatiquement selon les sous-objectifs pondérés.'
+                        : 'Auto-calculated from weighted sub-objectives.'
+                      : isFr
+                        ? 'Calculé automatiquement dès qu’un sous-objectif est saisi.'
+                        : 'Auto-calculated once sub-objectives are filled.'}
+                  </p>
+                )}
               </div>
               <div>
                 <label htmlFor="color" className="block text-sm font-medium mb-1">
                   {t.color}
                 </label>
-                <input
-                  type="color"
-                  id="color"
-                  name="color"
-                  value={formData.color}
-                  onChange={handleInputChange}
-                  className="h-10 w-full p-1 border rounded dark:bg-slate-700 dark:border-slate-600"
-                />
+                <div className="flex items-center gap-2">
+                  <input
+                    type="color"
+                    id="color"
+                    name="color"
+                    value={formData.color}
+                    onChange={handleInputChange}
+                    className="h-10 flex-1 p-1 border rounded dark:bg-slate-700 dark:border-slate-600 cursor-pointer"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleShuffleColor}
+                    title={isFr ? 'Autre couleur aléatoire unique' : 'Pick another unique random color'}
+                    aria-label={isFr ? 'Autre couleur aléatoire unique' : 'Pick another unique random color'}
+                    className="h-10 px-2.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-700 text-slate-600 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-600 transition-colors shrink-0"
+                  >
+                    <Shuffle size={16} />
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -631,12 +703,10 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
                     {isFr ? 'Crédits ECTS de l’ECUE (optionnel)' : 'ECUE ECTS Credits (optional)'}
                   </label>
                   <input
-                    type="number"
+                    type="text"
+                    inputMode="decimal"
                     id="ecueCredits"
                     name="ecueCredits"
-                    min="0"
-                    max="60"
-                    step="0.5"
                     value={formData.ecueCredits}
                     onChange={handleInputChange}
                     placeholder="Ex: 3"
@@ -673,6 +743,12 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
                   </button>
                 </div>
 
+                <div className="grid grid-cols-12 gap-2 px-2 text-[11px] font-semibold text-indigo-800 dark:text-indigo-300">
+                  <span className="col-span-6">{isFr ? 'Sous-matière' : 'Component'}</span>
+                  <span className="col-span-2">{isFr ? 'Coef' : 'Coef'}</span>
+                  <span className="col-span-2">{isFr ? 'Obj. /20' : 'Goal /20'}</span>
+                  <span className="col-span-2 text-right">{isFr ? 'Couleur' : 'Color'}</span>
+                </div>
                 <div className="space-y-2">
                   {draftComponents.map((comp, idx) => (
                     <div
@@ -689,29 +765,27 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
                         className="col-span-6 p-1.5 text-xs border rounded dark:bg-slate-700 dark:border-slate-600"
                       />
                       <input
-                        type="number"
-                        min="0.1"
-                        max="20"
-                        step="0.5"
+                        type="text"
+                        inputMode="decimal"
                         value={comp.internalCoefficient}
                         onChange={(e) =>
                           handleUpdateDraftComponent(comp.tempId, {
-                            internalCoefficient: parseFloat(e.target.value) || 1,
+                            internalCoefficient: e.target.value,
                           })
                         }
+                        placeholder="1"
                         title={isFr ? 'Coefficient interne' : 'Internal coefficient'}
                         className="col-span-2 p-1.5 text-xs border rounded dark:bg-slate-700 dark:border-slate-600"
                       />
                       <input
-                        type="number"
-                        min="0"
-                        max="20"
-                        step="0.5"
+                        type="text"
+                        inputMode="decimal"
                         value={comp.goal}
                         onChange={(e) =>
                           handleUpdateDraftComponent(comp.tempId, { goal: e.target.value })
                         }
                         placeholder={isFr ? 'Obj.' : 'Goal'}
+                        title={isFr ? 'Sous-objectif /20' : 'Sub-objective /20'}
                         className="col-span-2 p-1.5 text-xs border rounded dark:bg-slate-700 dark:border-slate-600"
                       />
                       <input
@@ -736,7 +810,13 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
               </div>
             )}
 
-            <IconPicker value={formData.icon} onChange={handleIconChange} t={t} />
+            <IconPicker
+              value={formData.icon}
+              onChange={handleIconChange}
+              suggestedIcons={iconSuggestionResult.suggestions}
+              language={language}
+              t={t}
+            />
           </div>
           {formError && <p className="text-xs text-red-600 dark:text-red-400">{formError}</p>}
           <div className="flex justify-end gap-2 pt-2">
@@ -775,10 +855,13 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
               .filter((c) => c.subjectId === subject.id)
               .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
             const isExpanded = Boolean(expandedSubjectIds[subject.id]);
-            const averageColorClasses = getAverageColorClasses(average, subject.goal);
+            const effectiveGoal = resolveEffectiveSubjectGoal(subject, subjectComponents);
+            const hasAutoGoal = isComposite && computeCompositeSubjectGoal(comps) !== null;
+            const averageColorClasses = getAverageColorClasses(average, effectiveGoal);
             const { Icon: GoalIcon, colorClass: goalColorClass, title: goalTitle } =
-              getGoalStatusIndicator(average, subject.goal);
-            const Icon = subject.icon ? availableIcons[subject.icon as IconName] : availableIcons.Book;
+              getGoalStatusIndicator(average, effectiveGoal);
+            const Icon =
+              (subject.icon && availableIcons[subject.icon as IconName]) || availableIcons.Book;
 
             return (
               <div
@@ -824,7 +907,9 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
                     {subject.coefficient}
                   </div>
                   <div className="hidden sm:flex col-span-2 text-center text-slate-600 dark:text-slate-400 justify-center items-center gap-2 tabular-nums">
-                    <span>{subject.goal}/20</span>
+                    <span title={hasAutoGoal ? (isFr ? 'Calculé automatiquement selon les sous-objectifs' : 'Auto-calculated from sub-objectives') : undefined}>
+                      {effectiveGoal}/20
+                    </span>
                     <GoalIcon size={16} className={goalColorClass} title={goalTitle} />
                   </div>
                   <div className="hidden sm:flex col-span-1 justify-center items-center tabular-nums">
@@ -939,7 +1024,7 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
                           <span className="font-medium">{subject.coefficient}</span>
                         </span>
                         <span className="inline-flex items-center gap-1.5">
-                          {t.goal}: <span className="font-medium">{subject.goal}/20</span>
+                          {t.goal}: <span className="font-medium">{effectiveGoal}/20</span>
                           <GoalIcon size={14} className={goalColorClass} title={goalTitle} />
                         </span>
                       </div>
@@ -989,12 +1074,21 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
                 {isComposite && isExpanded && (
                   <div className="mt-2 sm:mt-0 sm:mb-2 sm:mx-6 p-3 rounded-lg bg-slate-100/80 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5">
-                        <Layers size={13} />
-                        {isFr
-                          ? 'Détail des composantes (non notées = exclues du calcul)'
-                          : 'Components Breakdown (ungraded excluded, never zero)'}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5">
+                          <Layers size={13} />
+                          {isFr
+                            ? 'Détail des composantes (non notées = exclues du calcul)'
+                            : 'Components Breakdown (ungraded excluded, never zero)'}
+                        </span>
+                        {hasAutoGoal && (
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-200 tabular-nums">
+                            {isFr
+                              ? `Objectif global calculé : ${effectiveGoal}/20`
+                              : `Auto parent goal: ${effectiveGoal}/20`}
+                          </span>
+                        )}
+                      </div>
                       {!isReadOnly && onAddComponent && (
                         <button
                           type="button"
@@ -1018,32 +1112,54 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
                               <div className="flex flex-wrap items-center gap-2 w-full">
                                 <input
                                   type="text"
-                                  value={editingComp.name}
-                                  onChange={(e) =>
-                                    setEditingComp({ ...editingComp, name: e.target.value })
-                                  }
-                                  className="p-1 border rounded dark:bg-slate-700 dark:border-slate-600 flex-1 min-w-[140px]"
+                                  value={editingCompName}
+                                  onChange={(e) => setEditingCompName(e.target.value)}
+                                  placeholder={isFr ? 'Nom' : 'Name'}
+                                  className="p-1.5 border rounded dark:bg-slate-700 dark:border-slate-600 flex-1 min-w-[140px]"
                                 />
                                 <input
-                                  type="number"
-                                  min="0.1"
-                                  step="0.5"
-                                  value={editingComp.internalCoefficient}
-                                  onChange={(e) =>
-                                    setEditingComp({
-                                      ...editingComp,
-                                      internalCoefficient: parseFloat(e.target.value) || 1,
-                                    })
-                                  }
-                                  className="p-1 border rounded w-16 dark:bg-slate-700 dark:border-slate-600"
+                                  type="text"
+                                  inputMode="decimal"
+                                  value={editingCompCoef}
+                                  onChange={(e) => setEditingCompCoef(e.target.value)}
+                                  placeholder={isFr ? 'Coef' : 'Coef'}
+                                  title={isFr ? 'Coefficient interne' : 'Internal coefficient'}
+                                  className="p-1.5 border rounded w-20 dark:bg-slate-700 dark:border-slate-600"
+                                />
+                                <input
+                                  type="text"
+                                  inputMode="decimal"
+                                  value={editingCompGoal}
+                                  onChange={(e) => setEditingCompGoal(e.target.value)}
+                                  placeholder={isFr ? 'Obj. /20' : 'Goal /20'}
+                                  title={isFr ? 'Sous-objectif /20' : 'Sub-objective /20'}
+                                  className="p-1.5 border rounded w-20 dark:bg-slate-700 dark:border-slate-600"
                                 />
                                 <button
                                   type="button"
                                   onClick={async () => {
-                                    if (onUpdateComponent && editingComp.name.trim()) {
-                                      await onUpdateComponent(editingComp);
-                                      setEditingComp(null);
+                                    if (!onUpdateComponent || !editingCompName.trim()) return;
+                                    const parsedCoef = parseFlexibleDecimal(editingCompCoef);
+                                    const parsedGoal = parseFlexibleDecimal(editingCompGoal);
+                                    if (parsedCoef === null || parsedCoef < 0.01 || parsedCoef > 1000) {
+                                      return;
                                     }
+                                    if (
+                                      editingCompGoal.trim() !== '' &&
+                                      (parsedGoal === null || parsedGoal < 0 || parsedGoal > 20)
+                                    ) {
+                                      return;
+                                    }
+                                    await onUpdateComponent({
+                                      ...editingComp,
+                                      name: editingCompName.trim(),
+                                      internalCoefficient: parsedCoef,
+                                      goal:
+                                        parsedGoal !== null && parsedGoal >= 0 && parsedGoal <= 20
+                                          ? parsedGoal
+                                          : undefined,
+                                    });
+                                    setEditingComp(null);
                                   }}
                                   className="px-2.5 py-1 rounded bg-blue-600 text-white font-semibold"
                                 >
@@ -1059,7 +1175,7 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
                               </div>
                             ) : (
                               <>
-                                <div className="flex items-center gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
                                   <span
                                     className="w-2.5 h-2.5 rounded-full shrink-0"
                                     style={{
@@ -1070,9 +1186,14 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
                                     {component.name}
                                   </span>
                                   <span className="text-slate-500 dark:text-slate-400">
-                                    · {isFr ? 'Coef interne' : 'Internal coef'}:{' '}
+                                    · {isFr ? 'Coef' : 'Coef'}:{' '}
                                     <strong>{component.internalCoefficient}</strong>
                                   </span>
+                                  {typeof component.goal === 'number' && !isNaN(component.goal) && (
+                                    <span className="text-indigo-600 dark:text-indigo-300 font-medium tabular-nums">
+                                      · {isFr ? 'Obj.' : 'Goal'}: {component.goal}/20
+                                    </span>
+                                  )}
                                   <span className="text-slate-500 dark:text-slate-400">
                                     ({gradedCount} {isFr ? 'note(s)' : 'grade(s)'})
                                   </span>
@@ -1111,7 +1232,16 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
                                       </button>
                                       <button
                                         type="button"
-                                        onClick={() => setEditingComp(component)}
+                                        onClick={() => {
+                                          setEditingComp(component);
+                                          setEditingCompName(component.name);
+                                          setEditingCompCoef(String(component.internalCoefficient));
+                                          setEditingCompGoal(
+                                            typeof component.goal === 'number'
+                                              ? String(component.goal)
+                                              : ''
+                                          );
+                                        }}
                                         className="p-1 text-blue-500 hover:text-blue-700"
                                       >
                                         <Edit size={13} />
@@ -1153,19 +1283,16 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
                           className="sm:col-span-5 p-1.5 text-xs border rounded dark:bg-slate-800 dark:border-slate-600"
                         />
                         <input
-                          type="number"
-                          min="0.1"
-                          step="0.5"
+                          type="text"
+                          inputMode="decimal"
                           value={newCompCoef}
                           onChange={(e) => setNewCompCoef(e.target.value)}
-                          placeholder={isFr ? 'Coef' : 'Coef'}
+                          placeholder={isFr ? 'Coef (ex: 1,5)' : 'Coef'}
                           className="sm:col-span-2 p-1.5 text-xs border rounded dark:bg-slate-800 dark:border-slate-600"
                         />
                         <input
-                          type="number"
-                          min="0"
-                          max="20"
-                          step="0.5"
+                          type="text"
+                          inputMode="decimal"
                           value={newCompGoal}
                           onChange={(e) => setNewCompGoal(e.target.value)}
                           placeholder={isFr ? 'Obj. /20' : 'Goal /20'}
@@ -1236,9 +1363,8 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
                 {isFr ? 'Coefficient interne' : 'Internal Coefficient'}
               </label>
               <input
-                type="number"
-                min="0.1"
-                step="0.5"
+                type="text"
+                inputMode="decimal"
                 value={convertInitialCoef}
                 onChange={(e) => setConvertInitialCoef(e.target.value)}
                 required

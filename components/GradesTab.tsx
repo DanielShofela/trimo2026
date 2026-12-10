@@ -522,9 +522,9 @@ const GradesTab: React.FC<GradesTabProps> = ({
                   grade.maxGrade) *
                 20;
             const GradeIcon = evaluationTypeIcons[grade.type] || FileText;
-            const SubjectIcon = subject?.icon
-              ? availableIcons[subject.icon as IconName]
-              : availableIcons.Book;
+            const SubjectIcon =
+              (subject?.icon && availableIcons[subject.icon as IconName]) ||
+              availableIcons.Book;
 
             let gradeDisplay;
             if (isPlanned) {
@@ -1042,9 +1042,9 @@ const GradesTab: React.FC<GradesTabProps> = ({
             </h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-2">
               {statistics.subjectAverages.map((subject) => {
-                const Icon = subject.icon
-                  ? availableIcons[subject.icon as IconName]
-                  : availableIcons.Book;
+                const Icon =
+                  (subject.icon && availableIcons[subject.icon as IconName]) ||
+                  availableIcons.Book;
                 return (
                   <div key={subject.id} className="flex items-center justify-between text-sm">
                     <div className="flex items-center gap-2">

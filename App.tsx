@@ -53,6 +53,7 @@ import { extractInviteTokenFromUrl } from './src/domain/securityHelpers';
 import {
   computeAnnualAverage,
   computeCalculatedPeriodGoal,
+  computeCompositeSubjectGoal,
   computeOverallAverage,
 } from './src/domain/academicEngine';
 import {
@@ -671,8 +672,8 @@ const App: React.FC = () => {
   );
 
   const calculatedPeriodGoal = useMemo(
-    () => computeCalculatedPeriodGoal(subjects),
-    [subjects]
+    () => computeCalculatedPeriodGoal(subjects, subjectComponents),
+    [subjects, subjectComponents]
   );
 
   const activePeriod = useMemo(
@@ -716,21 +717,52 @@ const App: React.FC = () => {
     void deleteSubjectDoc(activeProfile.id, subjectId, gradesInSubject, compsInSubject);
   };
 
+  const syncCompositeParentGoalIfNeeded = async (
+    subjectId: string,
+    nextComponentsForSubject: SubjectComponent[]
+  ) => {
+    if (!activeProfile || isReadOnly) return;
+    const parent = subjects.find((s) => s.id === subjectId);
+    if (!parent || parent.subjectKind !== 'composite') return;
+    const autoGoal = computeCompositeSubjectGoal(nextComponentsForSubject);
+    if (autoGoal !== null && Math.abs((parent.goal ?? 0) - autoGoal) > 0.001) {
+      await updateSubjectDoc(activeProfile.id, { ...parent, goal: autoGoal });
+    }
+  };
+
   const handleAddComponent = async (
     comp: Omit<SubjectComponent, 'id' | 'createdAt' | 'updatedAt'>
   ) => {
     if (!activeProfile || isReadOnly) return;
-    return addSubjectComponentDoc(activeProfile.id, comp);
+    const createdId = await addSubjectComponentDoc(activeProfile.id, comp);
+    const existingForSubject = subjectComponents.filter((c) => c.subjectId === comp.subjectId);
+    await syncCompositeParentGoalIfNeeded(comp.subjectId, [
+      ...existingForSubject,
+      { ...comp, id: createdId || 'temp' },
+    ]);
+    return createdId;
   };
 
   const handleUpdateComponent = async (comp: SubjectComponent) => {
     if (!activeProfile || isReadOnly) return;
     await updateSubjectComponentDoc(activeProfile.id, comp);
+    const nextForSubject = subjectComponents.map((c) => (c.id === comp.id ? comp : c));
+    await syncCompositeParentGoalIfNeeded(
+      comp.subjectId,
+      nextForSubject.filter((c) => c.subjectId === comp.subjectId)
+    );
   };
 
   const handleDeleteComponent = async (componentId: string) => {
     if (!activeProfile || isReadOnly) return;
+    const target = subjectComponents.find((c) => c.id === componentId);
     await deleteSubjectComponentDoc(activeProfile.id, componentId);
+    if (target) {
+      const remainingForSubject = subjectComponents.filter(
+        (c) => c.subjectId === target.subjectId && c.id !== componentId
+      );
+      await syncCompositeParentGoalIfNeeded(target.subjectId, remainingForSubject);
+    }
   };
 
   const handleConvertSubjectToComposite = async (

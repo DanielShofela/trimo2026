@@ -469,13 +469,17 @@ const ExamsTab: React.FC<ExamsTabProps> = ({
 
   const handleSaveRegulationSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const elim = parseFloat(regElimThreshold.replace(',', '.'));
+    const parseDec = (s: string) => parseFloat(s.replace(',', '.'));
+    const elim = parseDec(regElimThreshold);
+    const ccW = parseDec(regCcWeight);
+    const termW = parseDec(regTermWeight);
+    const passT = parseDec(regPassThreshold);
     await onSaveRegulation({
       pedagogicalMode: regMode,
       defaultCalculationMethod: regCalcMethod,
-      defaultCcWeightPercent: Number(regCcWeight) || 40,
-      defaultTerminalWeightPercent: Number(regTermWeight) || 60,
-      defaultValidationThreshold: Number(regPassThreshold) || 10,
+      defaultCcWeightPercent: !isNaN(ccW) ? ccW : 40,
+      defaultTerminalWeightPercent: !isNaN(termW) ? termW : 60,
+      defaultValidationThreshold: !isNaN(passT) ? passT : 10,
       defaultEliminatoryThreshold: !isNaN(elim) ? elim : null,
       compensationEnabled: regCompensation,
       defaultRetakeRule: regRetakeRule,
@@ -1515,12 +1519,11 @@ const ExamsTab: React.FC<ExamsTabProps> = ({
                     {isFr ? 'Score cible (/20)' : 'Target (/20)'}
                   </label>
                   <input
-                    type="number"
-                    min="0"
-                    max="20"
-                    step="0.5"
+                    type="text"
+                    inputMode="decimal"
                     value={targetScore}
                     onChange={(e) => setTargetScore(e.target.value)}
+                    placeholder="Ex: 14,75"
                     className="w-full p-2 border rounded dark:bg-slate-700 dark:border-slate-600"
                   />
                 </div>
@@ -1719,8 +1722,8 @@ const ExamsTab: React.FC<ExamsTabProps> = ({
                   <div>
                     <label className="block text-xs font-semibold mb-1">Seuil (/20)</label>
                     <input
-                      type="number"
-                      step="0.5"
+                      type="text"
+                      inputMode="decimal"
                       value={regPassThreshold}
                       onChange={(e) => setRegPassThreshold(e.target.value)}
                       className="w-full p-2 border rounded dark:bg-slate-700 dark:border-slate-600"
@@ -1729,8 +1732,8 @@ const ExamsTab: React.FC<ExamsTabProps> = ({
                   <div>
                     <label className="block text-xs font-semibold mb-1">Éliminatoire</label>
                     <input
-                      type="number"
-                      step="0.5"
+                      type="text"
+                      inputMode="decimal"
                       placeholder="Ex: 6"
                       value={regElimThreshold}
                       onChange={(e) => setRegElimThreshold(e.target.value)}

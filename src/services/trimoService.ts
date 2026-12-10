@@ -885,7 +885,7 @@ export async function addSubjectComponentDoc(
     const payload: Record<string, unknown> = {
       subjectId: comp.subjectId,
       name: comp.name.trim().slice(0, 100),
-      internalCoefficient: Math.max(0.1, Number(comp.internalCoefficient) || 1),
+      internalCoefficient: Math.max(0.01, Number(comp.internalCoefficient) || 1),
       order: Number(comp.order) || 0,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -907,7 +907,7 @@ export async function updateSubjectComponentDoc(
   try {
     await updateDoc(doc(db, 'academicProfiles', profileId, 'subjectComponents', comp.id), {
       name: comp.name.trim().slice(0, 100),
-      internalCoefficient: Math.max(0.1, Number(comp.internalCoefficient) || 1),
+      internalCoefficient: Math.max(0.01, Number(comp.internalCoefficient) || 1),
       order: Number(comp.order) || 0,
       goal: typeof comp.goal === 'number' && !isNaN(comp.goal) ? comp.goal : null,
       color: comp.color && /^#[0-9a-fA-F]{6}$/.test(comp.color) ? comp.color : null,
@@ -952,7 +952,7 @@ export async function convertSimpleSubjectToComposite(
     batch.set(doc(db, 'academicProfiles', profileId, 'subjectComponents', componentId), {
       subjectId: subject.id,
       name: initialComponentName.trim().slice(0, 100) || 'Composante principale',
-      internalCoefficient: Math.max(0.1, internalCoefficient || 1),
+      internalCoefficient: Math.max(0.01, internalCoefficient || 1),
       order: 0,
       color: subject.color,
       goal: subject.goal,

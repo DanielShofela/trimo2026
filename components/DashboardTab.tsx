@@ -36,6 +36,7 @@ import {
   computeRequiredGrade,
   computeRoadmap,
   computeSubjectAverage,
+  resolveEffectiveSubjectGoal,
 } from '../src/domain/academicEngine';
 
 interface DashboardTabProps {
@@ -171,7 +172,7 @@ const DashboardTab: React.FC<DashboardTabProps> = ({
           let pointY: number;
 
           if (isPlanned) {
-            const goal = subject.goal;
+            const goal = resolveEffectiveSubjectGoal(subject, subjectComponents);
             const requiredTotalPoints = goal * (runningGradeCount + 1);
             const requiredPointsNormalized = requiredTotalPoints - runningTotalPoints;
             const clampedPoints = Math.max(0, Math.min(requiredPointsNormalized, 20));
@@ -429,13 +430,14 @@ const DashboardTab: React.FC<DashboardTabProps> = ({
 
               <div className="space-y-2">
                 {performanceBySubject.map(({ subject, average, breakdown }) => {
-                  const Icon = subject.icon
-                    ? availableIcons[subject.icon as IconName]
-                    : availableIcons.Book;
+                  const Icon =
+                    (subject.icon && availableIcons[subject.icon as IconName]) ||
+                    availableIcons.Book;
+                  const effectiveGoal = resolveEffectiveSubjectGoal(subject, subjectComponents);
                   const barColor =
                     average === null
                       ? ''
-                      : average >= subject.goal
+                      : average >= effectiveGoal
                         ? 'bg-green-100 dark:bg-green-900/40'
                         : average >= 10
                           ? 'bg-blue-100 dark:bg-blue-900/40'
@@ -487,7 +489,7 @@ const DashboardTab: React.FC<DashboardTabProps> = ({
                             </span>
                             <span className="text-slate-500 dark:text-slate-400">
                               {' '}
-                              / {subject.goal.toFixed(2)}
+                              / {effectiveGoal.toFixed(2)}
                             </span>
                           </span>
                         </div>
@@ -714,9 +716,9 @@ const DashboardTab: React.FC<DashboardTabProps> = ({
               lastGradesAndEvaluations.map((grade) => {
                 const subject = getSubjectById(grade.subjectId);
                 const isPlanned = typeof grade.grade !== 'number';
-                const Icon = subject?.icon
-                  ? availableIcons[subject.icon as IconName]
-                  : availableIcons.Book;
+                const Icon =
+                  (subject?.icon && availableIcons[subject.icon as IconName]) ||
+                  availableIcons.Book;
 
                 let gradeDisplay: React.ReactNode;
                 if (isPlanned) {
@@ -758,7 +760,7 @@ const DashboardTab: React.FC<DashboardTabProps> = ({
                     <span
                       className={`text-sm font-bold px-2 py-0.5 rounded-md tabular-nums ${getGradeColor(
                         normalizedGrade,
-                        subject?.goal
+                        subject ? resolveEffectiveSubjectGoal(subject, subjectComponents) : undefined
                       )}`}
                     >
                       {normalizedGrade.toFixed(2)}

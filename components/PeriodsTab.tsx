@@ -425,14 +425,13 @@ const PeriodsTab: React.FC<PeriodsTabProps> = ({
                 {isFr ? 'Poids dans la moyenne annuelle' : 'Weight in Annual Average'}
               </label>
               <input
-                type="number"
+                type="text"
+                inputMode="decimal"
                 id="annualWeight"
                 name="annualWeight"
                 value={formData.annualWeight}
                 onChange={handleInputChange}
-                min="0.1"
-                max="10"
-                step="0.5"
+                placeholder="Ex: 1 ou 1,5"
                 className="p-2 border rounded dark:bg-slate-700 dark:border-slate-600 w-full"
               />
             </div>
@@ -443,15 +442,13 @@ const PeriodsTab: React.FC<PeriodsTabProps> = ({
                   {isFr ? 'Moyenne obtenue (/20)' : 'Recorded Period Average (/20)'}
                 </label>
                 <input
-                  type="number"
+                  type="text"
+                  inputMode="decimal"
                   id="periodAverage"
                   name="periodAverage"
                   value={formData.periodAverage}
                   onChange={handleInputChange}
-                  min="0"
-                  max="20"
-                  step="0.01"
-                  placeholder="Ex: 14.35"
+                  placeholder="Ex: 14,35"
                   className="p-2 border rounded dark:bg-slate-700 dark:border-slate-600 w-full"
                   required
                 />
@@ -463,15 +460,13 @@ const PeriodsTab: React.FC<PeriodsTabProps> = ({
                 {t.periodManualGoalLabel}
               </label>
               <input
-                type="number"
+                type="text"
+                inputMode="decimal"
                 id="goal"
                 name="goal"
                 value={formData.goal}
                 onChange={handleInputChange}
                 placeholder={t.periodManualGoalPlaceholder(calculatedPeriodGoal.toFixed(2))}
-                min="0"
-                max="20"
-                step="0.5"
                 className="p-2 border rounded dark:bg-slate-700 dark:border-slate-600 w-full"
               />
             </div>

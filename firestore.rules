@@ -424,7 +424,7 @@ service cloud.firestore {
       return data.keys().hasAll(['name', 'coefficient', 'color', 'goal', 'originType', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['name', 'coefficient', 'color', 'goal', 'icon', 'originType', 'schoolSubjectId', 'subjectKind', 'teachingUnitId', 'ecueCredits', 'calculationMethod', 'ccWeightPercent', 'terminalWeightPercent', 'retakeRule', 'validationThreshold', 'eliminatoryThreshold', 'compensationEnabled', 'countUnjustifiedAbsenceAsZero', 'createdAt', 'updatedAt'])
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
-        && isNumberInRange(data.coefficient, 0.25, 30)
+        && isNumberInRange(data.coefficient, 0.01, 1000)
         && data.color is string && data.color.size() == 7 && data.color.matches('^#[0-9a-fA-F]{6}$')
         && isNumberInRange(data.goal, 0, 20)
         && isOptionalString(data, 'icon', 40)
@@ -500,7 +500,7 @@ service cloud.firestore {
         && data.keys().hasOnly(['subjectId', 'name', 'internalCoefficient', 'order', 'goal', 'color', 'createdAt', 'updatedAt'])
         && isValidId(data.subjectId)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
-        && isNumberInRange(data.internalCoefficient, 0.1, 100)
+        && isNumberInRange(data.internalCoefficient, 0.01, 1000)
         && isNumberInRange(data.order, 0, 500)
         && isOptionalNumberInRange(data, 'goal', 0, 20)
         && (!('color' in data) || data.color == null || (data.color is string && data.color.size() == 7 && data.color.matches('^#[0-9a-fA-F]{6}$')))
@@ -516,7 +516,7 @@ service cloud.firestore {
         && isValidId(data.periodId)
         && isOptionalId(data, 'academicYearId')
         && isNumberInRange(data.credits, 0, 120)
-        && isNumberInRange(data.coefficient, 0.25, 30)
+        && isNumberInRange(data.coefficient, 0.01, 1000)
         && data.compensationEnabled is bool
         && isNumberInRange(data.validationThreshold, 0, 20)
         && isOptionalNumberInRange(data, 'eliminatoryThreshold', 0, 20)
@@ -682,7 +682,7 @@ service cloud.firestore {
       return data.keys().hasAll(['name', 'coefficient', 'color', 'goal', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['name', 'coefficient', 'color', 'goal', 'icon', 'subjectKind', 'createdAt', 'updatedAt'])
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
-        && isNumberInRange(data.coefficient, 0.25, 30)
+        && isNumberInRange(data.coefficient, 0.01, 1000)
         && data.color is string && data.color.size() == 7 && data.color.matches('^#[0-9a-fA-F]{6}$')
         && isNumberInRange(data.goal, 0, 20)
         && isOptionalString(data, 'icon', 40)

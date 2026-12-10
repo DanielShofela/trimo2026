@@ -36,7 +36,12 @@ import {
   Copy,
   Check,
   ClipboardEdit,
+  Shuffle,
 } from 'lucide-react';
+import {
+  pickUniqueRandomSubjectColor,
+  suggestSubjectIcons,
+} from '../src/domain/subjectPresets';
 
 interface SchoolWorkspaceProps {
   user: User;
@@ -83,7 +88,8 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
   const [subjectName, setSubjectName] = useState('');
   const [subjectCoef, setSubjectCoef] = useState('1');
   const [subjectGoal, setSubjectGoal] = useState('12');
-  const [subjectColor, setSubjectColor] = useState('#2563eb');
+  const [subjectColor, setSubjectColor] = useState(() => pickUniqueRandomSubjectColor([]));
+  const [subjectColorManual, setSubjectColorManual] = useState(false);
 
   const [stuFirst, setStuFirst] = useState('');
   const [stuLast, setStuLast] = useState('');
@@ -114,6 +120,14 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
     );
     return unsub;
   }, [schoolId]);
+
+  useEffect(() => {
+    if (subjectColorManual || subjectTemplates.length === 0) return;
+    const used = new Set(subjectTemplates.map((s) => s.color.toLowerCase()));
+    if (used.has(subjectColor.toLowerCase())) {
+      setSubjectColor(pickUniqueRandomSubjectColor(subjectTemplates.map((s) => s.color)));
+    }
+  }, [subjectTemplates, subjectColorManual, subjectColor]);
 
   useEffect(() => {
     if (classes.length > 0 && !stuClassId) {
@@ -162,7 +176,7 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
     }
     setBusy(true);
     try {
-      const g = parseFloat(periodGoal);
+      const g = parseFloat(periodGoal.replace(',', '.'));
       await createSchoolPeriodTemplate(schoolId, {
         name: periodName,
         startDate: new Date(periodStart).toISOString(),
@@ -181,21 +195,31 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
   const handleCreateSubject = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
-    const coef = parseFloat(subjectCoef);
-    const goal = parseFloat(subjectGoal);
+    const coef = parseFloat(subjectCoef.replace(',', '.'));
+    const goal = parseFloat(subjectGoal.replace(',', '.'));
+    if (isNaN(coef) || coef < 0.01 || coef > 1000) {
+      setFormError('Le coefficient doit être compris entre 0,01 et 1000.');
+      return;
+    }
     if (isNaN(goal) || goal < 0 || goal > 20) {
       setFormError(t.goalValidationError);
       return;
     }
     setBusy(true);
     try {
+      const suggestedIcon = suggestSubjectIcons(subjectName).primary;
       await createSchoolSubjectTemplate(schoolId, {
         name: subjectName,
-        coefficient: isNaN(coef) ? 1 : Math.max(1, Math.min(10, coef)),
+        coefficient: coef,
         color: subjectColor,
         goal,
+        icon: suggestedIcon,
       });
       setSubjectName('');
+      setSubjectColorManual(false);
+      setSubjectColor(
+        pickUniqueRandomSubjectColor([...subjectTemplates.map((s) => s.color), subjectColor])
+      );
     } catch (err: any) {
       setFormError(err?.message || t.errorGeneric);
     } finally {
@@ -657,10 +681,8 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
                 </div>
                 <div className="flex gap-2">
                   <input
-                    type="number"
-                    min="0"
-                    max="20"
-                    step="0.5"
+                    type="text"
+                    inputMode="decimal"
                     placeholder={t.periodManualGoalLabel}
                     value={periodGoal}
                     onChange={(e) => setPeriodGoal(e.target.value)}
@@ -717,30 +739,49 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
                 />
                 <div className="grid grid-cols-3 gap-2">
                   <input
-                    type="number"
-                    min="1"
-                    max="10"
+                    type="text"
+                    inputMode="decimal"
                     value={subjectCoef}
                     onChange={(e) => setSubjectCoef(e.target.value)}
                     placeholder={t.coefficient}
                     className="p-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-sm"
                   />
                   <input
-                    type="number"
-                    min="0"
-                    max="20"
-                    step="0.5"
+                    type="text"
+                    inputMode="decimal"
                     value={subjectGoal}
                     onChange={(e) => setSubjectGoal(e.target.value)}
                     placeholder={t.goal}
                     className="p-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-sm"
                   />
-                  <input
-                    type="color"
-                    value={subjectColor}
-                    onChange={(e) => setSubjectColor(e.target.value)}
-                    className="h-9 w-full p-1 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700"
-                  />
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="color"
+                      value={subjectColor}
+                      onChange={(e) => {
+                        setSubjectColorManual(true);
+                        setSubjectColor(e.target.value);
+                      }}
+                      className="h-9 flex-1 p-1 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 cursor-pointer"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSubjectColorManual(true);
+                        setSubjectColor(
+                          pickUniqueRandomSubjectColor([
+                            ...subjectTemplates.map((s) => s.color),
+                            subjectColor,
+                          ])
+                        );
+                      }}
+                      title="Autre couleur unique"
+                      aria-label="Autre couleur unique"
+                      className="h-9 px-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-700 text-slate-600 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-600 shrink-0"
+                    >
+                      <Shuffle size={14} />
+                    </button>
+                  </div>
                 </div>
                 <button
                   type="submit"

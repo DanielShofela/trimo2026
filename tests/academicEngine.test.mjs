@@ -4,15 +4,23 @@ import {
   applyRetakeRule,
   computeAnnualAverage,
   computeCompositeSubjectAverage,
+  computeCompositeSubjectGoal,
   computeOverallAverage,
   computePeriodAverageHybrid,
   computeRequiredExamScore,
   computeSubjectAverage,
   computeTeachingUnitSummary,
   computeUniversityEcueAverage,
+  parseFlexibleDecimal,
   resolveEffectiveGradeScore,
+  resolveEffectiveSubjectGoal,
   wouldCreateCircularReference,
 } from '../src/domain/academicEngine.ts';
+import {
+  pickUniqueRandomSubjectColor,
+  SUBJECT_COLOR_PALETTE,
+  suggestSubjectIcons,
+} from '../src/domain/subjectPresets.ts';
 
 test('1. Composite subject excludes ungraded components (never treats them as 0)', () => {
   const subject = {
@@ -250,4 +258,64 @@ test('8. computeRequiredExamScore computes achieved, possible, and impossible ta
   });
   assert.equal(achieved.status, 'achieved');
   assert.equal(achieved.requiredNormalized20, 0);
+});
+
+test('9. computeCompositeSubjectGoal computes weighted parent objective from flexible sub-objectives and coefficients', () => {
+  assert.equal(parseFlexibleDecimal('16,75'), 16.75);
+  assert.equal(parseFlexibleDecimal(' 0.25 '), 0.25);
+  assert.equal(parseFlexibleDecimal(''), null);
+
+  // Weighted average: (17 * 1.5 + 14 * 0.5) / (1.5 + 0.5) = (25.5 + 7) / 2 = 16.25
+  const autoGoal = computeCompositeSubjectGoal([
+    { internalCoefficient: '1,5', goal: '17' },
+    { internalCoefficient: '0.5', goal: '14' },
+    { internalCoefficient: '2', goal: '' }, // blank sub-goal ignored
+  ]);
+  assert.equal(autoGoal, 16.25);
+
+  // Fallback when no sub-objectives exist
+  assert.equal(computeCompositeSubjectGoal([{ internalCoefficient: 1, goal: '' }]), null);
+
+  const compositeSubj = {
+    id: 'sub_fr',
+    name: 'Français',
+    coefficient: 4,
+    color: '#3b82f6',
+    goal: 12,
+    originType: 'student',
+    subjectKind: 'composite',
+  };
+  const comps = [
+    { id: 'c1', subjectId: 'sub_fr', name: 'Orthographe', internalCoefficient: 1, order: 0, goal: 17 },
+    { id: 'c2', subjectId: 'sub_fr', name: 'Expression', internalCoefficient: 2, order: 1, goal: 14 },
+  ];
+  // (17*1 + 14*2)/3 = 45/3 = 15
+  assert.equal(resolveEffectiveSubjectGoal(compositeSubj, comps), 15);
+});
+
+test('10. pickUniqueRandomSubjectColor never reuses existing colors and suggestSubjectIcons ranks multi-context subjects', () => {
+  const used = [...SUBJECT_COLOR_PALETTE];
+  const synthesized = pickUniqueRandomSubjectColor(used);
+  assert.match(synthesized, /^#[0-9a-f]{6}$/);
+  assert.equal(
+    used.some((c) => c.toLowerCase() === synthesized.toLowerCase()),
+    false
+  );
+
+  // Partial palette: picked color must not be in subset
+  const partialUsed = SUBJECT_COLOR_PALETTE.slice(0, 10);
+  const nextColor = pickUniqueRandomSubjectColor(partialUsed);
+  assert.equal(
+    partialUsed.some((c) => c.toLowerCase() === nextColor.toLowerCase()),
+    false
+  );
+
+  // Smart contextual icon suggestions
+  assert.equal(suggestSubjectIcons('Intelligence Artificielle & Robotique').primary, 'Bot');
+  assert.equal(suggestSubjectIcons('Bases de données SQL').primary, 'Database');
+  assert.equal(suggestSubjectIcons('Droit constitutionnel').primary, 'Scale');
+  assert.equal(suggestSubjectIcons('Anatomie & Médecine').primary, 'HeartPulse');
+  const compound = suggestSubjectIcons('Physique-Chimie appliquée');
+  assert.ok(compound.suggestions.includes('Atom'));
+  assert.ok(compound.suggestions.includes('FlaskConical'));
 });

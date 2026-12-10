@@ -269,9 +269,58 @@ export function computeOverallAverage(
   return totalCoefficients > 0 ? totalPoints / totalCoefficients : 0;
 }
 
-export function computeCalculatedPeriodGoal(subjects: Subject[]): number {
+export function parseFlexibleDecimal(raw: string | number | null | undefined): number | null {
+  if (raw === null || raw === undefined) return null;
+  const cleaned = String(raw).trim().replace(',', '.');
+  if (cleaned === '') return null;
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? num : null;
+}
+
+/**
+ * Computes the weighted parent objective (/20) of a composite subject from its components' sub-objectives.
+ * Returns null when no component defines a valid sub-objective in [0, 20].
+ */
+export function computeCompositeSubjectGoal(
+  components: Array<{ internalCoefficient?: number | string | null; goal?: number | string | null }>
+): number | null {
+  let weightedSum = 0;
+  let totalCoef = 0;
+
+  for (const comp of components) {
+    const goalNum = parseFlexibleDecimal(comp.goal);
+    if (goalNum === null || goalNum < 0 || goalNum > 20) continue;
+    const rawCoef = parseFlexibleDecimal(comp.internalCoefficient);
+    const coef = rawCoef !== null && rawCoef > 0 ? rawCoef : 1;
+    weightedSum += goalNum * coef;
+    totalCoef += coef;
+  }
+
+  if (totalCoef <= 0) return null;
+  return Math.round((weightedSum / totalCoef) * 100) / 100;
+}
+
+export function resolveEffectiveSubjectGoal(
+  subject: Subject,
+  components: SubjectComponent[] = []
+): number {
+  if (subject.subjectKind === 'composite') {
+    const comps = components.filter((c) => c.subjectId === subject.id);
+    const autoGoal = computeCompositeSubjectGoal(comps);
+    if (autoGoal !== null) return autoGoal;
+  }
+  return subject.goal;
+}
+
+export function computeCalculatedPeriodGoal(
+  subjects: Subject[],
+  components: SubjectComponent[] = []
+): number {
   if (subjects.length === 0) return 0;
-  const totalWeightedGoals = subjects.reduce((acc, s) => acc + s.goal * s.coefficient, 0);
+  const totalWeightedGoals = subjects.reduce(
+    (acc, s) => acc + resolveEffectiveSubjectGoal(s, components) * s.coefficient,
+    0
+  );
   const totalCoefficients = subjects.reduce((acc, s) => acc + s.coefficient, 0);
   return totalCoefficients > 0 ? totalWeightedGoals / totalCoefficients : 0;
 }
@@ -410,7 +459,7 @@ export function computeRequiredGrade(
   const subjectGrades = grades.filter(
     (g) => g.subjectId === subject.id && typeof g.grade === 'number'
   );
-  const goal = subject.goal;
+  const goal = resolveEffectiveSubjectGoal(subject, components);
 
   // For composite subjects with components, calculate based on existing average & overall subject grade count
   if (subject.subjectKind === 'composite') {
@@ -485,7 +534,7 @@ export function computeRoadmap(
   return subjects.map((subject) => {
     const subjectGrades = actualGrades.filter((g) => g.subjectId === subject.id);
     const subjectPlannedGrades = plannedGrades.filter((g) => g.subjectId === subject.id);
-    const goal = subject.goal;
+    const goal = resolveEffectiveSubjectGoal(subject, components);
 
     const currentAverage = computeSubjectAverage(grades, subject.id, subject, components);
 
