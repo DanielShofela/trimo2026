@@ -111,7 +111,9 @@ import {
   Book,
   Building2,
   Calendar,
+  Check,
   CheckCircle,
+  ChevronDown,
   ClipboardCheck,
   GraduationCap,
   HelpCircle,
@@ -120,10 +122,10 @@ import {
   Lock,
   LogOut,
   Megaphone,
+  Menu,
   Moon,
   Plus,
   RefreshCw,
-  Settings,
   ShieldAlert,
   ShieldCheck,
   Sun,
@@ -194,6 +196,7 @@ const App: React.FC = () => {
   const [syncBusy, setSyncBusy] = useState(false);
 
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isSpaceMenuOpen, setIsSpaceMenuOpen] = useState(false);
   const [isAdModalOpen, setIsAdModalOpen] = useState(false);
   const [showChronoFlowFab, setShowChronoFlowFab] = useState<boolean>(() => {
     return localStorage.getItem('showChronoFlowFab') === 'true';
@@ -246,6 +249,8 @@ const App: React.FC = () => {
   }, []);
 
   const menuRef = useRef<HTMLDivElement>(null);
+  const spaceMenuRef = useRef<HTMLDivElement>(null);
+  const notifRef = useRef<HTMLDivElement>(null);
   const isInitialGradesCheck = useRef(true);
 
   const t = translations[language];
@@ -544,11 +549,18 @@ const App: React.FC = () => {
     setActivePeriodId((current || pool[0]).id);
   }, [periods, activePeriodId]);
 
-  // Click outside mobile settings menu
+  // Click outside header dropdown menus
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+      const target = event.target as Node;
+      if (menuRef.current && !menuRef.current.contains(target)) {
         setIsMobileMenuOpen(false);
+      }
+      if (spaceMenuRef.current && !spaceMenuRef.current.contains(target)) {
+        setIsSpaceMenuOpen(false);
+      }
+      if (notifRef.current && !notifRef.current.contains(target)) {
+        setIsNotifDropdownOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -1062,8 +1074,9 @@ const App: React.FC = () => {
 
   const DesktopTabButton = ({ tab, label }: { tab: Tab; label: string }) => (
     <button
+      type="button"
       onClick={() => setActiveTab(tab)}
-      className={`py-1 text-sm font-semibold transition-colors border-b-2 ${
+      className={`py-2 text-sm font-semibold transition-colors border-b-2 whitespace-nowrap shrink-0 ${
         activeTab === tab
           ? 'text-blue-600 dark:text-blue-400 border-blue-600 dark:border-blue-400'
           : 'text-slate-600 dark:text-slate-300 border-transparent hover:text-blue-500 hover:border-blue-500/50 dark:hover:text-blue-400'
@@ -1339,13 +1352,28 @@ const App: React.FC = () => {
         (ann.audience === 'students' && activeSpace === 'student'))
   );
 
+  const activeSpaceLabel =
+    activeSpace === 'school'
+      ? t.spaceSchool
+      : activeSpace === 'family'
+        ? t.spaceFamily
+        : t.spaceStudent;
+
+  const ActiveSpaceIcon =
+    activeSpace === 'school'
+      ? Building2
+      : activeSpace === 'family'
+        ? Users
+        : GraduationCap;
+
   return (
     <div className="bg-slate-100 dark:bg-slate-900 text-slate-800 dark:text-slate-200 min-h-screen font-sans">
-      <header className="bg-white dark:bg-slate-800 shadow-md sticky top-0 z-20">
-        <div className="container mx-auto px-4 sm:px-6 lg:px-8 py-3 flex justify-between items-center gap-3">
-          {/* Left side: Logo + Space Switcher + Academic Nav */}
-          <div className="flex items-center gap-4 lg:gap-6 min-w-0">
+      <header className="bg-white dark:bg-slate-800 shadow-sm border-b border-slate-200 dark:border-slate-700/80 sticky top-0 z-20">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex justify-between items-center gap-4">
+          {/* Zone 1 & 2: Logo + Single-line Desktop Navigation */}
+          <div className="flex items-center gap-5 lg:gap-7 min-w-0">
             <button
+              type="button"
               onClick={() => {
                 setSelectedSchoolStudent(null);
                 setActiveTab('dashboard');
@@ -1356,66 +1384,9 @@ const App: React.FC = () => {
               <Logo className="h-8 w-auto text-blue-700 dark:text-blue-400" />
             </button>
 
-            {/* Space Switcher */}
-            {hasAnyWorkspace && (
-              <div className="hidden md:flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-700 text-xs font-semibold">
-                {hasSchoolSpace && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveSpace('school');
-                      setSelectedSchoolStudent(null);
-                    }}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md transition-colors ${
-                      activeSpace === 'school'
-                        ? 'bg-white dark:bg-slate-800 shadow text-indigo-600 dark:text-indigo-400'
-                        : 'text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    <Building2 size={14} />
-                    {t.spaceSchool}
-                  </button>
-                )}
-                {hasFamilySpace && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveSpace('family');
-                      setSelectedSchoolStudent(null);
-                    }}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md transition-colors ${
-                      activeSpace === 'family'
-                        ? 'bg-white dark:bg-slate-800 shadow text-emerald-600 dark:text-emerald-400'
-                        : 'text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    <Users size={14} />
-                    {t.spaceFamily}
-                  </button>
-                )}
-                {hasStudentSpace && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveSpace('student');
-                      setSelectedSchoolStudent(null);
-                    }}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md transition-colors ${
-                      activeSpace === 'student'
-                        ? 'bg-white dark:bg-slate-800 shadow text-blue-600 dark:text-blue-400'
-                        : 'text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    <GraduationCap size={14} />
-                    {t.spaceStudent}
-                  </button>
-                )}
-              </div>
-            )}
-
-            {/* Desktop Academic Tabs */}
+            {/* Primary Desktop Academic Tabs (lg+) */}
             {showAcademicShell && activeProfile && (
-              <nav className="hidden sm:flex items-center gap-5">
+              <nav className="hidden lg:flex items-center gap-5 xl:gap-6 min-w-0" aria-label="Navigation principale">
                 <DesktopTabButton tab="dashboard" label={t.dashboard} />
                 <DesktopTabButton tab="subjects" label={t.subjects} />
                 <DesktopTabButton tab="grades" label={t.grades} />
@@ -1425,30 +1396,147 @@ const App: React.FC = () => {
             )}
           </div>
 
-          {/* Right side: Average, Join/Create, Notifications, PWA, Theme/Lang, Logout */}
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          {/* Zone 3: Average, Space Dropdown, Notifications, & Desktop/Responsive Controls */}
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             {showAcademicShell && activeProfile && subjects.length > 0 && (
-              <div className="text-right">
-                <p className="text-xs text-slate-500 dark:text-slate-400 hidden lg:block">
+              <div className="text-right pr-1 whitespace-nowrap shrink-0">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 hidden xl:block leading-none">
                   {t.overallAverage}
                 </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 lg:hidden">
-                  {t.average}
-                </p>
-                <p className="text-base sm:text-lg font-bold text-blue-600 dark:text-blue-400 leading-tight tabular-nums">
+                <p className="text-sm sm:text-base font-bold text-blue-600 dark:text-blue-400 leading-tight tabular-nums">
                   {overallAverage.toFixed(2)}
                   <span className="text-xs font-normal text-slate-500">/20</span>
                 </p>
               </div>
             )}
 
-            <PWAInstallButton t={t} />
+            {/* Compact Space Switcher Dropdown (sm+) */}
+            {hasAnyWorkspace && (
+              <div ref={spaceMenuRef} className="hidden sm:block relative shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsSpaceMenuOpen((prev) => !prev);
+                    setIsNotifDropdownOpen(false);
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 whitespace-nowrap shrink-0 transition-colors"
+                  aria-expanded={isSpaceMenuOpen}
+                  aria-haspopup="menu"
+                >
+                  <ActiveSpaceIcon size={14} className="text-blue-600 dark:text-blue-400 shrink-0" />
+                  <span>{activeSpaceLabel}</span>
+                  <ChevronDown size={14} className="text-slate-400 shrink-0" />
+                </button>
+
+                {isSpaceMenuOpen && (
+                  <div className="absolute right-0 mt-2 w-60 bg-white dark:bg-slate-800 rounded-xl shadow-xl border border-slate-200 dark:border-slate-700 p-2 z-40 space-y-1">
+                    <p className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      {t.switchSpace}
+                    </p>
+                    {hasSchoolSpace && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveSpace('school');
+                          setSelectedSchoolStudent(null);
+                          setIsSpaceMenuOpen(false);
+                        }}
+                        className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-between gap-2 whitespace-nowrap ${
+                          activeSpace === 'school'
+                            ? 'bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-300'
+                            : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/70'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <Building2 size={14} /> {t.spaceSchool}
+                        </span>
+                        {activeSpace === 'school' && <Check size={14} />}
+                      </button>
+                    )}
+                    {hasFamilySpace && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveSpace('family');
+                          setSelectedSchoolStudent(null);
+                          setIsSpaceMenuOpen(false);
+                        }}
+                        className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-between gap-2 whitespace-nowrap ${
+                          activeSpace === 'family'
+                            ? 'bg-emerald-50 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-300'
+                            : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/70'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <Users size={14} /> {t.spaceFamily}
+                        </span>
+                        {activeSpace === 'family' && <Check size={14} />}
+                      </button>
+                    )}
+                    {hasStudentSpace && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveSpace('student');
+                          setSelectedSchoolStudent(null);
+                          setIsSpaceMenuOpen(false);
+                        }}
+                        className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-between gap-2 whitespace-nowrap ${
+                          activeSpace === 'student'
+                            ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-300'
+                            : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/70'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <GraduationCap size={14} /> {t.spaceStudent}
+                        </span>
+                        {activeSpace === 'student' && <Check size={14} />}
+                      </button>
+                    )}
+                    <div className="border-t border-slate-200 dark:border-slate-700 my-1 pt-1 space-y-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsSpaceMenuOpen(false);
+                          setSelectedSchoolStudent(null);
+                          setActiveView('space_selection');
+                        }}
+                        className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/70 flex items-center gap-2 whitespace-nowrap"
+                      >
+                        <LayoutGrid size={14} className="text-indigo-500" />
+                        {t.changeSpaceBtn}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsSpaceMenuOpen(false);
+                          setIsWorkspaceModalOpen(true);
+                        }}
+                        className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30 flex items-center gap-2 whitespace-nowrap"
+                      >
+                        <Plus size={14} />
+                        {t.addWorkspace}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="hidden xl:inline-flex shrink-0">
+              <PWAInstallButton t={t} />
+            </div>
 
             {/* Notifications Bell */}
-            <div className="relative">
+            <div ref={notifRef} className="relative shrink-0">
               <button
                 type="button"
-                onClick={() => setIsNotifDropdownOpen((prev) => !prev)}
+                onClick={() => {
+                  setIsNotifDropdownOpen((prev) => !prev);
+                  setIsSpaceMenuOpen(false);
+                  setIsMobileMenuOpen(false);
+                }}
                 className="relative p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700"
                 aria-label="Notifications"
               >
@@ -1501,81 +1589,60 @@ const App: React.FC = () => {
               )}
             </div>
 
-            {platformPrivilege?.isOperator && (
+            {/* Wide Desktop Inline Utilities (xl+) */}
+            <div className="hidden xl:flex items-center gap-2 shrink-0">
+              {platformPrivilege?.isOperator && (
+                <button
+                  type="button"
+                  onClick={navigateToSuperAdmin}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 whitespace-nowrap shrink-0"
+                  title={t.superAdminEntry}
+                >
+                  <ShieldCheck size={14} />
+                  <span>{t.superAdminEntry}</span>
+                </button>
+              )}
+
               <button
                 type="button"
-                onClick={navigateToSuperAdmin}
-                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700"
-                title={t.superAdminEntry}
+                onClick={() => setIsSupportModalOpen(true)}
+                className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 shrink-0"
+                aria-label={t.supportButton}
+                title={t.supportButton}
               >
-                <ShieldCheck size={14} />
-                <span className="hidden xl:inline">{t.superAdminEntry}</span>
+                <LifeBuoy size={18} />
               </button>
-            )}
 
-            <button
-              type="button"
-              onClick={() => setIsSupportModalOpen(true)}
-              className="hidden sm:inline-flex items-center gap-1 p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700"
-              aria-label={t.supportButton}
-              title={t.supportButton}
-            >
-              <LifeBuoy size={18} />
-            </button>
+              {showAcademicShell && activeProfile && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('guide')}
+                  className={`p-2 rounded-lg transition-colors shrink-0 ${
+                    activeTab === 'guide'
+                      ? 'bg-slate-200 dark:bg-slate-700 text-blue-600 dark:text-blue-400'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                  }`}
+                  aria-label={t.guide}
+                  title={t.guide}
+                >
+                  <HelpCircle size={18} />
+                </button>
+              )}
 
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedSchoolStudent(null);
-                setActiveView('space_selection');
-              }}
-              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-700"
-              title={t.changeSpaceBtn}
-            >
-              <LayoutGrid size={14} />
-              <span className="hidden lg:inline">{t.changeSpaceBtn}</span>
-            </button>
-
-            {hasAnyWorkspace && (
-              <button
-                type="button"
-                onClick={() => setIsWorkspaceModalOpen(true)}
-                className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-700"
-                title={t.addWorkspace}
-              >
-                <Plus size={14} />
-                <span className="hidden xl:inline">{t.addWorkspace}</span>
-              </button>
-            )}
-
-            {showAcademicShell && activeProfile && (
-              <button
-                onClick={() => setActiveTab('guide')}
-                className={`hidden sm:flex items-center gap-1.5 p-2 rounded-full transition-colors ${
-                  activeTab === 'guide'
-                    ? 'bg-slate-200 dark:bg-slate-700 text-blue-600 dark:text-blue-400'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
-                }`}
-                aria-label={t.guide}
-                title={t.guide}
-              >
-                <HelpCircle size={18} />
-              </button>
-            )}
-
-            <div className="hidden sm:flex items-center gap-2">
-              <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-200 dark:bg-slate-700">
+              <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-200 dark:bg-slate-700 shrink-0">
                 <ThemeButton newTheme="light" icon={Sun} label={t.lightTheme} />
                 <ThemeButton newTheme="dark" icon={Moon} label={t.darkTheme} />
               </div>
-              <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-200 dark:bg-slate-700 text-xs">
+
+              <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-200 dark:bg-slate-700 text-xs shrink-0">
                 <LanguageButton newLang="fr" label={t.langFrShort} fullLabel={t.langFrFull} />
                 <LanguageButton newLang="en" label={t.langEnShort} fullLabel={t.langEnFull} />
               </div>
+
               <button
                 type="button"
                 onClick={() => signOut(auth)}
-                className="p-2 rounded-lg text-slate-500 hover:text-red-600 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+                className="p-2 rounded-lg text-slate-500 hover:text-red-600 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors shrink-0"
                 aria-label={t.signOut}
                 title={t.signOut}
               >
@@ -1583,19 +1650,25 @@ const App: React.FC = () => {
               </button>
             </div>
 
-            {/* Mobile Controls */}
-            <div ref={menuRef} className="sm:hidden relative">
+            {/* Responsive Menu Drawer/Dropdown (< xl: covers mobile, tablet, and 1024px-1279px laptops) */}
+            <div ref={menuRef} className="xl:hidden relative shrink-0">
               <button
-                onClick={() => setIsMobileMenuOpen((prev) => !prev)}
-                className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300"
-                aria-label="Settings"
+                type="button"
+                onClick={() => {
+                  setIsMobileMenuOpen((prev) => !prev);
+                  setIsSpaceMenuOpen(false);
+                  setIsNotifDropdownOpen(false);
+                }}
+                className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300"
+                aria-label="Menu"
+                aria-expanded={isMobileMenuOpen}
               >
-                <Settings size={20} />
+                <Menu size={20} />
               </button>
               {isMobileMenuOpen && (
-                <div className="absolute top-full right-0 mt-2 w-60 bg-white dark:bg-slate-800 rounded-xl shadow-lg p-3 z-30 border dark:border-slate-700/50 space-y-3">
+                <div className="absolute top-full right-0 mt-2 w-64 bg-white dark:bg-slate-800 rounded-xl shadow-xl p-3 z-40 border border-slate-200 dark:border-slate-700 space-y-3">
                   {hasAnyWorkspace && (
-                    <div>
+                    <div className="sm:hidden">
                       <p className="text-xs font-semibold text-slate-500 mb-1.5">{t.switchSpace}</p>
                       <div className="flex flex-col gap-1">
                         {hasSchoolSpace && (
@@ -1673,6 +1746,7 @@ const App: React.FC = () => {
                       </div>
                     </div>
                   )}
+
                   <div>
                     <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1.5">
                       {t.theme}
@@ -1682,6 +1756,7 @@ const App: React.FC = () => {
                       <ThemeButton newTheme="dark" icon={Moon} label={t.darkTheme} />
                     </div>
                   </div>
+
                   <div>
                     <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1.5">
                       {t.language}
@@ -1691,43 +1766,82 @@ const App: React.FC = () => {
                       <LanguageButton newLang="en" label={t.langEnShort} fullLabel={t.langEnFull} />
                     </div>
                   </div>
-                  {platformPrivilege?.isOperator && (
+
+                  <div className="space-y-1.5 pt-1 border-t border-slate-200 dark:border-slate-700">
+                    {showAcademicShell && activeProfile && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('guide');
+                          setIsMobileMenuOpen(false);
+                        }}
+                        className="w-full py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center justify-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-700/60"
+                      >
+                        <HelpCircle size={14} />
+                        {t.guide}
+                      </button>
+                    )}
+
+                    {platformPrivilege?.isOperator && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsMobileMenuOpen(false);
+                          navigateToSuperAdmin();
+                        }}
+                        className="w-full py-2 px-3 rounded-lg bg-indigo-600 text-white text-xs font-semibold flex items-center justify-center gap-2 hover:bg-indigo-700"
+                      >
+                        <ShieldCheck size={14} />
+                        {t.superAdminEntry}
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       onClick={() => {
                         setIsMobileMenuOpen(false);
-                        navigateToSuperAdmin();
+                        setIsSupportModalOpen(true);
                       }}
-                      className="w-full py-2 px-3 rounded-lg bg-indigo-600 text-white text-xs font-semibold flex items-center justify-center gap-2"
+                      className="w-full py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center justify-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-700/60"
                     >
-                      <ShieldCheck size={14} />
-                      {t.superAdminEntry}
+                      <LifeBuoy size={14} />
+                      {t.supportButton}
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsMobileMenuOpen(false);
-                      setIsSupportModalOpen(true);
-                    }}
-                    className="w-full py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center justify-center gap-2"
-                  >
-                    <LifeBuoy size={14} />
-                    {t.supportButton}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => signOut(auth)}
-                    className="w-full py-2 px-3 rounded-lg bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-300 text-xs font-semibold flex items-center justify-center gap-2"
-                  >
-                    <LogOut size={14} />
-                    {t.signOut}
-                  </button>
+
+                    <div className="flex justify-center">
+                      <PWAInstallButton t={t} />
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => signOut(auth)}
+                      className="w-full py-2 px-3 rounded-lg bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-300 text-xs font-semibold flex items-center justify-center gap-2 hover:bg-red-100 dark:hover:bg-red-900/30"
+                    >
+                      <LogOut size={14} />
+                      {t.signOut}
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
           </div>
         </div>
+
+        {/* Tablet & Narrow-Desktop Sub-Navigation Bar (640px - 1023px) */}
+        {showAcademicShell && activeProfile && (
+          <nav
+            className="hidden sm:flex lg:hidden border-t border-slate-200 dark:border-slate-700/80 bg-slate-50/90 dark:bg-slate-800/95"
+            aria-label="Navigation académique"
+          >
+            <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 flex items-center gap-6 overflow-x-auto">
+              <DesktopTabButton tab="dashboard" label={t.dashboard} />
+              <DesktopTabButton tab="subjects" label={t.subjects} />
+              <DesktopTabButton tab="grades" label={t.grades} />
+              <DesktopTabButton tab="periods" label={t.periods} />
+              <DesktopTabButton tab="exams" label={t.exams} />
+            </div>
+          </nav>
+        )}
       </header>
 
       <main className="container mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24">

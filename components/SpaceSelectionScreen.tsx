@@ -244,17 +244,17 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
       {/* Top Bar */}
       <header className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 sticky top-0 z-20">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <Logo className="h-8 w-auto text-blue-700 dark:text-blue-400" />
-            <div className="hidden sm:block text-xs text-slate-500 dark:text-slate-400 border-l border-slate-200 dark:border-slate-700 pl-3">
-              <p className="font-semibold text-slate-800 dark:text-slate-200">
+          <div className="flex items-center gap-3 min-w-0">
+            <Logo className="h-8 w-auto text-blue-700 dark:text-blue-400 shrink-0" />
+            <div className="hidden sm:block text-xs text-slate-500 dark:text-slate-400 border-l border-slate-200 dark:border-slate-700 pl-3 min-w-0">
+              <p className="font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[200px] md:max-w-[260px]">
                 {account?.displayName || user.displayName || user.email}
               </p>
-              <p className="font-mono text-[11px]">{user.email}</p>
+              <p className="font-mono text-[11px] truncate max-w-[200px] md:max-w-[260px]">{user.email}</p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             {/* Notifications */}
             <div className="relative">
               <button

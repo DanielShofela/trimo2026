@@ -320,13 +320,13 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="p-2.5 rounded-lg bg-indigo-50 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400">
+      <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="p-2.5 rounded-lg bg-indigo-50 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400 shrink-0">
             <Building2 size={24} />
           </div>
-          <div>
-            <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">
+          <div className="min-w-0">
+            <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100 truncate">
               {school?.name || 'Espace École'}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">
@@ -335,7 +335,7 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-1 p-1 bg-slate-100 dark:bg-slate-700 rounded-lg text-sm">
+        <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-700 rounded-lg text-sm overflow-x-auto max-w-full shrink-0">
           {(
             [
               ['students', t.schoolStudentsTab],
@@ -348,7 +348,7 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
               key={key}
               type="button"
               onClick={() => { setSubTab(key); setFormError(null); }}
-              className={`px-3 py-1.5 rounded-md font-medium whitespace-nowrap transition-colors ${
+              className={`px-3 py-1.5 rounded-md font-medium whitespace-nowrap shrink-0 transition-colors ${
                 subTab === key
                   ? 'bg-white dark:bg-slate-800 shadow text-blue-600 dark:text-blue-400'
                   : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
