@@ -133,4 +133,30 @@ test('13. Invitation and token index rules enforce non-listable tokens, case-ins
   assert.match(rulesText, /isAccountEligibleForInviteClaim\(\)/);
 });
 
+test('14. Multi-parent Family Co-Management allows co_parent writes while locking parent_reader and protecting primaryParentUid', () => {
+  assert.match(rulesText, /function isFamilyManager\(familyId\)/);
+  assert.match(rulesText, /role in \['parent_owner', 'co_parent'\]/);
+  assert.match(rulesText, /isValidClaimTransition\(incoming\(\)\.claimInviteId, 'family_parent'\)/);
+  assert.match(rulesText, /primaryParentUid/);
+  assert.ok(blueprint.entities.FamilyMember.properties.role.enum.includes('parent_reader'));
+  assert.ok(blueprint.entities.Invitation.properties.targetType.enum.includes('family_parent'));
+});
+
+test('15. Autonomous Student multi-parent invites enforce student ownership and accessMode boundaries', () => {
+  assert.match(rulesText, /function isManagingParentOfProfile\(profileId\)/);
+  assert.match(rulesText, /accessMode == 'manage'/);
+  assert.match(rulesText, /isValidClaimTransition\(incoming\(\)\.claimInviteId, 'student_parent'\)/);
+  assert.ok(blueprint.entities.Invitation.properties.targetType.enum.includes('student_parent'));
+  assert.ok(blueprint.entities.Invitation.properties.accessMode.enum.includes('manage'));
+});
+
+test('16. School profiles never invoke isManagingParentOfProfile inside canWriteOfficialProfileData', () => {
+  const writeFnMatch = rulesText.match(/function canWriteOfficialProfileData\(profileId\) \{[\s\S]*?\n    \}/);
+  assert.ok(writeFnMatch, 'canWriteOfficialProfileData must exist');
+  const schoolBranch = writeFnMatch[0].split("managementOwnerType == 'school'")[1] || '';
+  assert.equal(schoolBranch.includes('isManagingParentOfProfile'), false);
+  assert.equal(schoolBranch.includes('isFamilyManager'), false);
+});
+
+
 

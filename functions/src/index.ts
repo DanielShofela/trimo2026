@@ -266,8 +266,20 @@ async function resetInviteAttempts(uid: string): Promise<void> {
 
 export const issueInvitation = onCall(async (request) => {
   const auth = assertVerified(request.auth as VerifiedAuthContext);
-  const { targetType, schoolId, schoolName, familyId, profileId, profileLabel, roleToGrant, targetEmail, inviterName } =
-    request.data || {};
+  const {
+    targetType,
+    schoolId,
+    schoolName,
+    familyId,
+    familyName,
+    profileId,
+    profileLabel,
+    roleToGrant,
+    accessMode,
+    relationLabel,
+    targetEmail,
+    inviterName,
+  } = request.data || {};
   if (!targetType || !roleToGrant) {
     throw new HttpsError('invalid-argument', 'Missing invitation metadata.');
   }
@@ -281,6 +293,12 @@ export const issueInvitation = onCall(async (request) => {
   }
 
   let resolvedSchoolName = schoolName ? String(schoolName).trim().slice(0, 160) : null;
+  let resolvedFamilyName = familyName ? String(familyName).trim().slice(0, 160) : null;
+  let resolvedProfileLabel = profileLabel ? String(profileLabel).trim().slice(0, 160) : null;
+  const cleanAccessMode =
+    accessMode === 'manage' || accessMode === 'read_only' ? accessMode : null;
+  const cleanRelationLabel = relationLabel ? String(relationLabel).trim().slice(0, 120) : null;
+
   if (['school_parent', 'school_student', 'school_staff'].includes(targetType)) {
     const schoolSnap = await db.doc(`schools/${schoolId}`).get();
     if (!schoolSnap.exists || schoolSnap.data()?.status !== 'active') {
@@ -293,13 +311,44 @@ export const issueInvitation = onCall(async (request) => {
         throw new HttpsError('permission-denied', 'School admin or staff role required.');
       }
     }
-  } else if (targetType === 'family_student') {
+  } else if (targetType === 'family_student' || targetType === 'family_parent') {
+    if (!familyId) {
+      throw new HttpsError('invalid-argument', 'familyId is required.');
+    }
+    const familySnap = await db.doc(`families/${familyId}`).get();
+    resolvedFamilyName = resolvedFamilyName || String(familySnap.data()?.name || 'Espace Famille').slice(0, 160);
     if (!isPlatformOp) {
       const famSnap = await db.doc(`families/${familyId}/members/${auth.uid}`).get();
-      if (!famSnap.exists || famSnap.data()?.role !== 'parent_owner') {
-        throw new HttpsError('permission-denied', 'Family owner role required.');
+      const memberRole = famSnap.data()?.role;
+      const memberStatus = famSnap.data()?.status;
+      if (!famSnap.exists || memberStatus !== 'active' || !['parent_owner', 'co_parent'].includes(memberRole)) {
+        throw new HttpsError('permission-denied', 'Family manager role required.');
+      }
+      if (targetType === 'family_parent') {
+        if (!['parent_owner', 'co_parent', 'parent_reader'].includes(roleToGrant)) {
+          throw new HttpsError('invalid-argument', 'Invalid family parent role.');
+        }
+        if (roleToGrant === 'parent_owner' && memberRole !== 'parent_owner') {
+          throw new HttpsError('permission-denied', 'Only parent_owner can invite another parent_owner.');
+        }
       }
     }
+  } else if (targetType === 'student_parent') {
+    if (!profileId) {
+      throw new HttpsError('invalid-argument', 'profileId is required.');
+    }
+    const profSnap = await db.doc(`academicProfiles/${profileId}`).get();
+    if (!profSnap.exists || profSnap.data()?.managementOwnerType !== 'student') {
+      throw new HttpsError('failed-precondition', 'Autonomous student profile required.');
+    }
+    if (!isPlatformOp && profSnap.data()?.managementOwnerId !== auth.uid) {
+      throw new HttpsError('permission-denied', 'Only the student owner can invite a parent.');
+    }
+    const profData = profSnap.data()!;
+    resolvedProfileLabel =
+      resolvedProfileLabel ||
+      `${profData.firstName || ''} ${profData.lastName || ''}`.trim().slice(0, 160) ||
+      'Élève autonome';
   } else {
     throw new HttpsError('invalid-argument', 'Unsupported targetType.');
   }
@@ -322,9 +371,12 @@ export const issueInvitation = onCall(async (request) => {
     schoolId: schoolId || null,
     schoolName: resolvedSchoolName,
     familyId: familyId || null,
+    familyName: resolvedFamilyName,
     profileId: profileId || null,
-    profileLabel: profileLabel ? String(profileLabel).trim().slice(0, 160) : null,
+    profileLabel: resolvedProfileLabel,
     roleToGrant,
+    accessMode: cleanAccessMode,
+    relationLabel: cleanRelationLabel,
     targetEmail: cleanTargetEmail,
     tokenHash,
     inviterName: cleanInviterName,
@@ -396,7 +448,9 @@ export const verifyInvitation = onCall(async (request) => {
     inviteId,
     targetType: invite.targetType,
     roleToGrant: invite.roleToGrant,
-    organizationName: invite.schoolName || (invite.familyId ? 'Espace Famille' : 'TRIMO'),
+    accessMode: invite.accessMode || null,
+    relationLabel: invite.relationLabel || null,
+    organizationName: invite.schoolName || invite.familyName || (invite.familyId ? 'Espace Famille' : 'TRIMO'),
     profileLabel: invite.profileLabel || invite.roleToGrant,
     inviterName: invite.inviterName || 'Administrateur TRIMO',
     targetEmail: invite.targetEmail || null,
@@ -451,6 +505,37 @@ export const claimInvitation = onCall(async (request) => {
       throw new HttpsError('permission-denied', 'INVITE_EMAIL_MISMATCH');
     }
 
+    // Pre-fetch family children & family metadata before transaction writes if claiming family_parent
+    let familySnapForClaim: FirebaseFirestore.DocumentSnapshot | null = null;
+    let familyChildrenSnap: FirebaseFirestore.QuerySnapshot | null = null;
+    if (invite.targetType === 'family_parent' && invite.familyId) {
+      familySnapForClaim = await tx.get(db.doc(`families/${invite.familyId}`));
+      familyChildrenSnap = await tx.get(
+        db
+          .collection('academicProfiles')
+          .where('managementOwnerType', '==', 'family')
+          .where('managementOwnerId', '==', invite.familyId)
+      );
+    }
+
+    let pendingFsSnap: FirebaseFirestore.DocumentSnapshot | null = null;
+    let pendingFsRef: FirebaseFirestore.DocumentReference | null = null;
+    if (invite.targetType === 'school_parent' && invite.schoolId && invite.profileId) {
+      const perInviteFsRef = db.doc(`familySchoolLinks/${invite.schoolId}_${inviteId}`);
+      const perInviteFsSnap = await tx.get(perInviteFsRef);
+      if (perInviteFsSnap.exists && perInviteFsSnap.data()?.status === 'pending') {
+        pendingFsRef = perInviteFsRef;
+        pendingFsSnap = perInviteFsSnap;
+      } else {
+        const legacyFsRef = db.doc(`familySchoolLinks/${invite.schoolId}_${invite.profileId}`);
+        const legacyFsSnap = await tx.get(legacyFsRef);
+        if (legacyFsSnap.exists && legacyFsSnap.data()?.status === 'pending') {
+          pendingFsRef = legacyFsRef;
+          pendingFsSnap = legacyFsSnap;
+        }
+      }
+    }
+
     tx.update(inviteRef, {
       status: 'claimed',
       usedCount: 1,
@@ -467,7 +552,7 @@ export const claimInvitation = onCall(async (request) => {
       const spaceHint =
         invite.targetType === 'school_staff'
           ? 'school'
-          : invite.targetType === 'school_parent'
+          : ['school_parent', 'family_parent', 'student_parent'].includes(invite.targetType)
             ? 'family'
             : 'student';
       tx.set(
@@ -483,20 +568,21 @@ export const claimInvitation = onCall(async (request) => {
       );
     }
 
+    let resolvedProfileId = invite.profileId || autonomousProfileId;
+
     if (invite.targetType === 'school_parent' && invite.schoolId && invite.profileId) {
       tx.set(db.doc(`familyStudentLinks/${auth.uid}_${invite.profileId}`), {
         parentUid: auth.uid,
         profileId: invite.profileId,
         schoolId: invite.schoolId,
+        parentLabel: invite.relationLabel || auth.token.email || 'Parent',
         accessMode: 'read_only',
         claimInviteId: inviteId,
         status: 'active',
         createdAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp(),
       });
-      const pendingFsRef = db.doc(`familySchoolLinks/${invite.schoolId}_${invite.profileId}`);
-      const pendingFsSnap = await tx.get(pendingFsRef);
-      if (pendingFsSnap.exists && pendingFsSnap.data()?.status === 'pending') {
+      if (pendingFsRef && pendingFsSnap) {
         tx.update(pendingFsRef, {
           parentUid: auth.uid,
           claimInviteId: inviteId,
@@ -504,10 +590,10 @@ export const claimInvitation = onCall(async (request) => {
           updatedAt: FieldValue.serverTimestamp(),
         });
       } else {
-        tx.set(db.doc(`familySchoolLinks/${invite.schoolId}_${auth.uid}_${invite.profileId}`), {
+        tx.set(db.doc(`familySchoolLinks/${invite.schoolId}_${auth.uid}_${inviteId}`), {
           schoolId: invite.schoolId,
           profileId: invite.profileId,
-          parentLabel: auth.token.email || 'Parent',
+          parentLabel: invite.relationLabel || auth.token.email || 'Parent',
           parentUid: auth.uid,
           claimInviteId: inviteId,
           status: 'active',
@@ -556,6 +642,67 @@ export const claimInvitation = onCall(async (request) => {
           updatedAt: FieldValue.serverTimestamp(),
         });
       }
+    } else if (invite.targetType === 'family_parent' && invite.familyId) {
+      const grantedRole = ['parent_owner', 'co_parent', 'parent_reader'].includes(invite.roleToGrant)
+        ? invite.roleToGrant
+        : 'co_parent';
+      const accessMode = grantedRole === 'parent_reader' ? 'read_only' : 'manage';
+      const resolvedFamilyName = String(
+        invite.familyName || familySnapForClaim?.data()?.name || 'Espace Famille'
+      ).slice(0, 160);
+      const memberDisplayName = String(
+        invite.relationLabel || auth.token.email || 'Co-parent'
+      ).slice(0, 120);
+
+      tx.set(db.doc(`families/${invite.familyId}/members/${auth.uid}`), {
+        uid: auth.uid,
+        displayName: memberDisplayName,
+        role: grantedRole,
+        claimInviteId: inviteId,
+        status: 'active',
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      tx.set(db.doc(`accounts/${auth.uid}/familyLinks/${invite.familyId}`), {
+        familyId: invite.familyId,
+        familyName: resolvedFamilyName,
+        role: grantedRole,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+
+      if (familyChildrenSnap && !familyChildrenSnap.empty) {
+        if (!resolvedProfileId) {
+          resolvedProfileId = familyChildrenSnap.docs[0].id;
+        }
+        familyChildrenSnap.docs.forEach((childDoc) => {
+          tx.set(db.doc(`familyStudentLinks/${auth.uid}_${childDoc.id}`), {
+            parentUid: auth.uid,
+            profileId: childDoc.id,
+            familyId: invite.familyId,
+            schoolId: null,
+            parentLabel: invite.relationLabel || memberDisplayName,
+            accessMode,
+            claimInviteId: inviteId,
+            status: 'active',
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        });
+      }
+    } else if (invite.targetType === 'student_parent' && invite.profileId) {
+      const accessMode = invite.accessMode === 'read_only' ? 'read_only' : 'manage';
+      tx.set(db.doc(`familyStudentLinks/${auth.uid}_${invite.profileId}`), {
+        parentUid: auth.uid,
+        profileId: invite.profileId,
+        familyId: null,
+        schoolId: null,
+        parentLabel: invite.relationLabel || auth.token.email || 'Parent',
+        accessMode,
+        claimInviteId: inviteId,
+        status: 'active',
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
     } else if (invite.targetType === 'school_staff' && invite.schoolId) {
       tx.set(db.doc(`schools/${invite.schoolId}/members/${auth.uid}`), {
         uid: auth.uid,
@@ -575,7 +722,12 @@ export const claimInvitation = onCall(async (request) => {
       });
     }
 
-    return { targetType: invite.targetType, profileId: invite.profileId || autonomousProfileId, schoolId: invite.schoolId || null };
+    return {
+      targetType: invite.targetType,
+      profileId: resolvedProfileId,
+      schoolId: invite.schoolId || null,
+      familyId: invite.familyId || null,
+    };
   });
 
   await resetInviteAttempts(auth.uid);
@@ -615,8 +767,19 @@ export const revokeInvitation = onCall(async (request) => {
   }
   if (!authorized && inv.familyId) {
     const famSnap = await db.doc(`families/${inv.familyId}/members/${auth.uid}`).get();
-    authorized = famSnap.exists && famSnap.data()?.role === 'parent_owner';
-    if (authorized) actorRole = 'parent_owner';
+    authorized =
+      famSnap.exists &&
+      famSnap.data()?.status === 'active' &&
+      ['parent_owner', 'co_parent'].includes(famSnap.data()?.role);
+    if (authorized) actorRole = String(famSnap.data()?.role);
+  }
+  if (!authorized && inv.profileId) {
+    const profSnap = await db.doc(`academicProfiles/${inv.profileId}`).get();
+    authorized =
+      profSnap.exists &&
+      profSnap.data()?.managementOwnerType === 'student' &&
+      profSnap.data()?.managementOwnerId === auth.uid;
+    if (authorized) actorRole = 'student';
   }
   if (!authorized) {
     const op = await assertPlatformPermission(auth, 'manage_users');
@@ -669,7 +832,17 @@ export const regenerateInvitation = onCall(async (request) => {
   }
   if (!authorized && inv.familyId) {
     const famSnap = await db.doc(`families/${inv.familyId}/members/${auth.uid}`).get();
-    authorized = famSnap.exists && famSnap.data()?.role === 'parent_owner';
+    authorized =
+      famSnap.exists &&
+      famSnap.data()?.status === 'active' &&
+      ['parent_owner', 'co_parent'].includes(famSnap.data()?.role);
+  }
+  if (!authorized && inv.profileId) {
+    const profSnap = await db.doc(`academicProfiles/${inv.profileId}`).get();
+    authorized =
+      profSnap.exists &&
+      profSnap.data()?.managementOwnerType === 'student' &&
+      profSnap.data()?.managementOwnerId === auth.uid;
   }
   if (!authorized) {
     await assertPlatformPermission(auth, 'manage_users');
@@ -703,9 +876,12 @@ export const regenerateInvitation = onCall(async (request) => {
     schoolId: inv.schoolId || null,
     schoolName: inv.schoolName || null,
     familyId: inv.familyId || null,
+    familyName: inv.familyName || null,
     profileId: inv.profileId || null,
     profileLabel: inv.profileLabel || null,
     roleToGrant: inv.roleToGrant,
+    accessMode: inv.accessMode || null,
+    relationLabel: inv.relationLabel || null,
     targetEmail: inv.targetEmail || null,
     tokenHash,
     inviterName: inv.inviterName || auth.token.email || 'Administrateur TRIMO',

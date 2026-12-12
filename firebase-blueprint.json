@@ -52,7 +52,7 @@
       "properties": {
         "familyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "familyName": { "type": "string", "minLength": 1, "maxLength": 160 },
-        "role": { "type": "string", "enum": ["parent_owner", "co_parent"] },
+        "role": { "type": "string", "enum": ["parent_owner", "co_parent", "parent_reader"] },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["familyId", "familyName", "role", "createdAt"]
@@ -271,9 +271,11 @@
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
-        "role": { "type": "string", "enum": ["parent_owner", "co_parent"] },
+        "role": { "type": "string", "enum": ["parent_owner", "co_parent", "parent_reader"] },
+        "claimInviteId": { "type": "string", "maxLength": 128 },
         "status": { "type": "string", "enum": ["active", "revoked"] },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "displayName", "role", "status", "createdAt"]
     },
@@ -286,6 +288,7 @@
         "profileId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "familyId": { "type": "string", "maxLength": 128 },
         "schoolId": { "type": "string", "maxLength": 128 },
+        "parentLabel": { "type": "string", "maxLength": 120 },
         "accessMode": { "type": "string", "enum": ["manage", "read_only"] },
         "claimInviteId": { "type": "string", "maxLength": 128 },
         "status": { "type": "string", "enum": ["active", "revoked"] },
@@ -316,13 +319,16 @@
       "description": "Single-use hashed invitation to claim a student profile, parent link, or school membership.",
       "type": "object",
       "properties": {
-        "targetType": { "type": "string", "enum": ["school_parent", "school_student", "family_student", "school_staff"] },
+        "targetType": { "type": "string", "enum": ["school_parent", "school_student", "family_student", "school_staff", "family_parent", "student_parent"] },
         "schoolId": { "type": "string", "maxLength": 128 },
         "schoolName": { "type": "string", "maxLength": 160 },
         "familyId": { "type": "string", "maxLength": 128 },
+        "familyName": { "type": "string", "maxLength": 160 },
         "profileId": { "type": "string", "maxLength": 128 },
         "profileLabel": { "type": "string", "maxLength": 160 },
-        "roleToGrant": { "type": "string", "enum": ["school_admin", "staff", "teacher", "parent_affiliated", "student_affiliated"] },
+        "roleToGrant": { "type": "string", "enum": ["school_admin", "staff", "teacher", "parent_affiliated", "student_affiliated", "parent_owner", "co_parent", "parent_reader"] },
+        "accessMode": { "type": "string", "enum": ["manage", "read_only"] },
+        "relationLabel": { "type": "string", "maxLength": 120 },
         "targetEmail": { "type": "string", "maxLength": 254 },
         "tokenHash": { "type": "string", "maxLength": 128 },
         "inviterName": { "type": "string", "maxLength": 120 },

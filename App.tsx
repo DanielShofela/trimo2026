@@ -43,6 +43,7 @@ import OnboardingWorkspaceModal from './components/OnboardingWorkspaceModal';
 import SpaceSelectionScreen from './components/SpaceSelectionScreen';
 import SchoolWorkspace from './components/SchoolWorkspace';
 import ParentWorkspaceBar from './components/ParentWorkspaceBar';
+import StudentParentsBar from './components/StudentParentsBar';
 import PWAInstallButton from './components/PWAInstallButton';
 import OfflineIndicator from './components/OfflineIndicator';
 import SuperAdminConsole from './components/superadmin/SuperAdminConsole';
@@ -406,12 +407,12 @@ const App: React.FC = () => {
     };
   }, [authUser]);
 
-  // Refresh accessible academic profiles when studentLinks change
+  // Refresh accessible academic profiles when studentLinks or familyLinks change
   const refreshProfiles = useCallback(async () => {
     if (!authUser || !authUser.emailVerified) return;
-    const loaded = await loadAccessibleAcademicProfiles(authUser.uid, studentLinks);
+    const loaded = await loadAccessibleAcademicProfiles(authUser.uid, studentLinks, familyLinks);
     setAccessibleProfiles(loaded);
-  }, [authUser, studentLinks]);
+  }, [authUser, studentLinks, familyLinks]);
 
   useEffect(() => {
     void refreshProfiles();
@@ -424,8 +425,13 @@ const App: React.FC = () => {
 
   const familyChildProfiles = useMemo(() => {
     const linkedIds = new Set(studentLinks.map((l) => l.profileId));
-    return accessibleProfiles.filter((p) => linkedIds.has(p.id));
-  }, [accessibleProfiles, studentLinks]);
+    const activeFamilyIds = new Set(familyLinks.map((f) => f.familyId));
+    return accessibleProfiles.filter(
+      (p) =>
+        linkedIds.has(p.id) ||
+        (p.managementOwnerType === 'family' && activeFamilyIds.has(p.managementOwnerId))
+    );
+  }, [accessibleProfiles, studentLinks, familyLinks]);
 
   const autonomousStudentProfile = useMemo(
     () =>
@@ -492,11 +498,22 @@ const App: React.FC = () => {
       return false; // School staff opening a school profile can edit official grades
     }
     if (activeSpace === 'family') {
-      return activeProfile.managementOwnerType === 'school';
+      if (activeProfile.managementOwnerType === 'school') {
+        return true;
+      }
+      const directLink = studentLinks.find((l) => l.profileId === activeProfile.id);
+      if (directLink) {
+        return directLink.accessMode !== 'manage';
+      }
+      if (activeProfile.managementOwnerType === 'family') {
+        const famLink = familyLinks.find((f) => f.familyId === activeProfile.managementOwnerId);
+        return !famLink || famLink.role === 'parent_reader';
+      }
+      return true;
     }
     // Student space: writable only if student owns management
     return activeProfile.managementOwnerType !== 'student';
-  }, [activeProfile, activeSpace]);
+  }, [activeProfile, activeSpace, studentLinks, familyLinks]);
 
   // Subscribe to academic data for activeProfile
   useEffect(() => {
@@ -950,12 +967,17 @@ const App: React.FC = () => {
     targetType: InvitationTargetType;
     profileId?: string;
     schoolId?: string;
+    familyId?: string;
   }) => {
     if (res.targetType === 'school_staff' && res.schoolId) {
       setActiveSpace('school');
       setActiveSchoolId(res.schoolId);
       setSelectedSchoolStudent(null);
-    } else if (res.targetType === 'school_parent') {
+    } else if (
+      res.targetType === 'school_parent' ||
+      res.targetType === 'family_parent' ||
+      res.targetType === 'student_parent'
+    ) {
       setActiveSpace('family');
       if (res.profileId) setSelectedChildProfileId(res.profileId);
     } else {
@@ -2056,6 +2078,7 @@ const App: React.FC = () => {
                 familyLinks={familyLinks}
                 childProfiles={familyChildProfiles}
                 activeProfile={activeProfile}
+                studentLinks={studentLinks}
                 account={account}
                 language={language}
                 validityHours={globalConfig.invitationValidityHours}
@@ -2067,18 +2090,39 @@ const App: React.FC = () => {
               />
             )}
 
+            {/* Autonomous Student Parent Co-Management Bar */}
+            {activeSpace === 'student' &&
+              activeProfile &&
+              activeProfile.managementOwnerType === 'student' &&
+              activeProfile.managementOwnerId === authUser.uid && (
+                <StudentParentsBar
+                  user={authUser}
+                  profile={activeProfile}
+                  language={language}
+                  validityHours={globalConfig.invitationValidityHours}
+                  t={t}
+                />
+              )}
+
             {/* Read-only Affiliation Notice */}
             {showAcademicShell && activeProfile && isReadOnly && (
               <div className="mb-6 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl p-4 flex items-start gap-3">
                 <Lock size={18} className="text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                 <div>
                   <p className="text-sm font-bold text-amber-900 dark:text-amber-200">
-                    {t.readOnlyOfficialBadge} · {activeProfile.firstName} {activeProfile.lastName}
+                    {(activeSpace === 'family' && activeProfile.managementOwnerType !== 'school'
+                      ? t.readOnlyParentBadge
+                      : t.readOnlyOfficialBadge)}{' '}
+                    · {activeProfile.firstName} {activeProfile.lastName}
                   </p>
                   <p className="text-xs text-amber-800 dark:text-amber-300 mt-0.5">
                     {activeProfile.managementOwnerType === 'school'
                       ? t.readOnlySchoolNotice
-                      : t.readOnlyFamilyNotice}
+                      : activeSpace === 'family' && activeProfile.managementOwnerType === 'student'
+                        ? t.readOnlyStudentParentNotice
+                        : activeSpace === 'family'
+                          ? t.readOnlyFamilyReaderNotice
+                          : t.readOnlyFamilyNotice}
                   </p>
                 </div>
               </div>
@@ -2095,7 +2139,9 @@ const App: React.FC = () => {
                         ? t.managedBySchool
                         : activeProfile.managementOwnerType === 'family'
                         ? t.managedByFamily
-                        : t.managedByStudent}
+                        : activeSpace === 'family'
+                          ? t.managedByStudentParentCoManage
+                          : t.managedByStudent}
                     </div>
                     <div className="flex justify-center sm:justify-end items-start gap-4">
                       {periodsInSameYear.length > 1 && annualAverage > 0 && (

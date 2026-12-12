@@ -212,14 +212,19 @@ service cloud.firestore {
         && get(familyMemberPath(familyId, request.auth.uid)).data.role == 'parent_owner';
     }
 
-    function isFamilyOwnerAfter(familyId) {
+    function isFamilyManager(familyId) {
+      return isFamilyMember(familyId)
+        && get(familyMemberPath(familyId, request.auth.uid)).data.role in ['parent_owner', 'co_parent'];
+    }
+
+    function isFamilyManagerAfter(familyId) {
       return isVerifiedUser()
         && isValidId(familyId)
         && (
-          isFamilyOwner(familyId) ||
+          isFamilyManager(familyId) ||
           (existsAfter(familyMemberPath(familyId, request.auth.uid))
             && getAfter(familyMemberPath(familyId, request.auth.uid)).data.status == 'active'
-            && getAfter(familyMemberPath(familyId, request.auth.uid)).data.role == 'parent_owner')
+            && getAfter(familyMemberPath(familyId, request.auth.uid)).data.role in ['parent_owner', 'co_parent'])
         );
     }
 
@@ -234,8 +239,25 @@ service cloud.firestore {
         && get(familyStudentLinkPath(request.auth.uid, profileId)).data.status == 'active';
     }
 
+    function isManagingParentOfProfile(profileId) {
+      return isActiveParentOfProfile(profileId)
+        && get(familyStudentLinkPath(request.auth.uid, profileId)).data.accessMode == 'manage';
+    }
+
     function profilePath(profileId) {
       return /databases/$(database)/documents/academicProfiles/$(profileId);
+    }
+
+    function familyPath(familyId) {
+      return /databases/$(database)/documents/families/$(familyId);
+    }
+
+    function isAutonomousStudentOwner(profileId) {
+      return isVerifiedUser()
+        && isValidId(profileId)
+        && exists(profilePath(profileId))
+        && get(profilePath(profileId)).data.managementOwnerType == 'student'
+        && get(profilePath(profileId)).data.managementOwnerId == request.auth.uid;
     }
 
     function canReadProfileData(profileId, pData) {
@@ -265,9 +287,11 @@ service cloud.firestore {
         && exists(profilePath(profileId))
         && (
           (get(profilePath(profileId)).data.managementOwnerType == 'student'
-            && get(profilePath(profileId)).data.managementOwnerId == request.auth.uid) ||
+            && (get(profilePath(profileId)).data.managementOwnerId == request.auth.uid
+              || isManagingParentOfProfile(profileId))) ||
           (get(profilePath(profileId)).data.managementOwnerType == 'family'
-            && isFamilyMember(get(profilePath(profileId)).data.managementOwnerId)) ||
+            && (isFamilyManager(get(profilePath(profileId)).data.managementOwnerId)
+              || isManagingParentOfProfile(profileId))) ||
           (get(profilePath(profileId)).data.managementOwnerType == 'school'
             && ('schoolId' in get(profilePath(profileId)).data)
             && get(profilePath(profileId)).data.schoolId != null
@@ -326,7 +350,9 @@ service cloud.firestore {
       return isValidClaimTransition(inviteId, 'school_parent')
         || isValidClaimTransition(inviteId, 'school_student')
         || isValidClaimTransition(inviteId, 'family_student')
-        || isValidClaimTransition(inviteId, 'school_staff');
+        || isValidClaimTransition(inviteId, 'school_staff')
+        || isValidClaimTransition(inviteId, 'family_parent')
+        || isValidClaimTransition(inviteId, 'student_parent');
     }
 
     // =========================================================================
@@ -373,7 +399,7 @@ service cloud.firestore {
         && data.keys().hasOnly(['familyId', 'familyName', 'role', 'createdAt'])
         && isValidId(data.familyId)
         && data.familyName is string && data.familyName.size() >= 1 && data.familyName.size() <= 160
-        && data.role in ['parent_owner', 'co_parent']
+        && data.role in ['parent_owner', 'co_parent', 'parent_reader']
         && data.createdAt is timestamp;
     }
 
@@ -703,21 +729,24 @@ service cloud.firestore {
 
     function isValidFamilyMember(data) {
       return data.keys().hasAll(['uid', 'displayName', 'role', 'status', 'createdAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'role', 'status', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'role', 'claimInviteId', 'status', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
-        && data.role in ['parent_owner', 'co_parent']
+        && data.role in ['parent_owner', 'co_parent', 'parent_reader']
+        && isOptionalId(data, 'claimInviteId')
         && data.status in ['active', 'revoked']
-        && data.createdAt is timestamp;
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt == null || data.updatedAt is timestamp);
     }
 
     function isValidFamilyStudentLink(data) {
       return data.keys().hasAll(['parentUid', 'profileId', 'accessMode', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['parentUid', 'profileId', 'familyId', 'schoolId', 'accessMode', 'claimInviteId', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['parentUid', 'profileId', 'familyId', 'schoolId', 'parentLabel', 'accessMode', 'claimInviteId', 'status', 'createdAt', 'updatedAt'])
         && isValidId(data.parentUid)
         && isValidId(data.profileId)
         && isOptionalId(data, 'familyId')
         && isOptionalId(data, 'schoolId')
+        && isOptionalString(data, 'parentLabel', 120)
         && data.accessMode in ['manage', 'read_only']
         && isOptionalId(data, 'claimInviteId')
         && data.status in ['active', 'revoked']
@@ -741,14 +770,17 @@ service cloud.firestore {
 
     function isValidInvitation(data) {
       return data.keys().hasAll(['targetType', 'roleToGrant', 'status', 'usedCount', 'expiresAt', 'createdByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['targetType', 'schoolId', 'schoolName', 'familyId', 'profileId', 'profileLabel', 'roleToGrant', 'targetEmail', 'tokenHash', 'inviterName', 'status', 'usedCount', 'claimedByUid', 'expiresAt', 'claimedAt', 'revokedAt', 'replacedByInviteId', 'createdByUid', 'createdAt', 'updatedAt'])
-        && data.targetType in ['school_parent', 'school_student', 'family_student', 'school_staff']
+        && data.keys().hasOnly(['targetType', 'schoolId', 'schoolName', 'familyId', 'familyName', 'profileId', 'profileLabel', 'roleToGrant', 'accessMode', 'relationLabel', 'targetEmail', 'tokenHash', 'inviterName', 'status', 'usedCount', 'claimedByUid', 'expiresAt', 'claimedAt', 'revokedAt', 'replacedByInviteId', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.targetType in ['school_parent', 'school_student', 'family_student', 'school_staff', 'family_parent', 'student_parent']
         && isOptionalId(data, 'schoolId')
         && isOptionalString(data, 'schoolName', 160)
         && isOptionalId(data, 'familyId')
+        && isOptionalString(data, 'familyName', 160)
         && isOptionalId(data, 'profileId')
         && isOptionalString(data, 'profileLabel', 160)
-        && data.roleToGrant in ['school_admin', 'staff', 'teacher', 'parent_affiliated', 'student_affiliated']
+        && data.roleToGrant in ['school_admin', 'staff', 'teacher', 'parent_affiliated', 'student_affiliated', 'parent_owner', 'co_parent', 'parent_reader']
+        && (!('accessMode' in data) || data.accessMode == null || data.accessMode in ['manage', 'read_only'])
+        && isOptionalString(data, 'relationLabel', 120)
         && isOptionalString(data, 'targetEmail', 254)
         && isOptionalId(data, 'tokenHash')
         && isOptionalString(data, 'inviterName', 120)
@@ -1374,8 +1406,25 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && (
             (isOwner(uid)
+              && (isActiveAccount() || (isAccountEligibleForInviteClaim() && getAfter(accountPath(uid)).data.accountStatus == 'active'))
+              && existsAfter(familyMemberPath(familyId, uid))
+              && getAfter(familyMemberPath(familyId, uid)).data.role == incoming().role) ||
+            hasPlatformPermission('manage_users')
+          );
+        allow update: if isValidId(uid)
+          && isValidId(familyId)
+          && isValidAccountFamilyLink(incoming())
+          && incoming().familyId == existing().familyId
+          && incoming().createdAt == existing().createdAt
+          && (
+            (isOwner(uid)
+              && (isActiveAccount() || (isAccountEligibleForInviteClaim() && getAfter(accountPath(uid)).data.accountStatus == 'active'))
+              && existsAfter(familyMemberPath(familyId, uid))
+              && getAfter(familyMemberPath(familyId, uid)).data.role == incoming().role
+              && incoming().diff(existing()).affectedKeys().hasOnly(['familyName', 'role'])) ||
+            (isFamilyOwner(familyId)
               && isActiveAccount()
-              && existsAfter(familyMemberPath(familyId, uid))) ||
+              && incoming().diff(existing()).affectedKeys().hasOnly(['familyName', 'role'])) ||
             hasPlatformPermission('manage_users')
           );
         allow delete: if isValidId(uid) && isValidId(familyId) && (
@@ -1397,8 +1446,9 @@ service cloud.firestore {
       allow list: if isVerifiedUser() && (
         existing().studentAccountUid == request.auth.uid ||
         (existing().managementOwnerType == 'student' && existing().managementOwnerId == request.auth.uid) ||
+        (existing().managementOwnerType == 'family' && isFamilyMember(existing().managementOwnerId)) ||
         hasAnyPlatformPermission(['view_users', 'manage_users', 'view_statistics']) ||
-        isSchoolMember(existing().schoolId) ||
+        ('schoolId' in existing() && existing().schoolId != null && isSchoolMember(existing().schoolId)) ||
         hasActiveSupportGrant(existing().studentAccountUid) ||
         hasActiveSupportGrant(existing().createdByUid)
       );
@@ -1417,7 +1467,7 @@ service cloud.firestore {
                 && ('studentAccountUid' in incoming()) && incoming().studentAccountUid == request.auth.uid
                 && (!('schoolId' in incoming()) || incoming().schoolId == null)) ||
               (incoming().managementOwnerType == 'family'
-                && isFamilyOwnerAfter(incoming().managementOwnerId)
+                && isFamilyManagerAfter(incoming().managementOwnerId)
                 && (!('schoolId' in incoming()) || incoming().schoolId == null)
                 && existsAfter(familyStudentLinkPath(request.auth.uid, profileId))) ||
               (incoming().managementOwnerType == 'school'
@@ -1895,6 +1945,7 @@ service cloud.firestore {
       match /members/{memberUid} {
         allow get: if isValidId(familyId) && isValidId(memberUid) && (
           isFamilyMember(familyId) ||
+          isOwner(memberUid) ||
           hasPlatformPermission('view_users') ||
           hasPlatformPermission('manage_users')
         );
@@ -1910,21 +1961,50 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && (
             (isActiveAccount() && (
+              // Bootstrap primary parent_owner on new family creation
               (memberUid == request.auth.uid
                 && incoming().role == 'parent_owner'
                 && getAfter(/databases/$(database)/documents/families/$(familyId)).data.primaryParentUid == request.auth.uid) ||
               isFamilyOwner(familyId)
             )) ||
+            // Invited co-parent or reader claims family_parent invitation atomically
+            (memberUid == request.auth.uid
+              && ('claimInviteId' in incoming())
+              && isActiveOrActivatingViaInvite(incoming().claimInviteId)
+              && isValidClaimTransition(incoming().claimInviteId, 'family_parent')
+              && get(invitePath(incoming().claimInviteId)).data.familyId == familyId
+              && get(invitePath(incoming().claimInviteId)).data.roleToGrant == incoming().role) ||
             hasPlatformPermission('manage_users')
           );
         allow update: if isValidId(familyId) && isValidId(memberUid)
-          && isActiveAccount()
-          && isFamilyOwner(familyId)
           && isValidFamilyMember(incoming())
           && incoming().uid == existing().uid
           && incoming().createdAt == existing().createdAt
-          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status']);
-        allow delete: if isValidId(familyId) && isValidId(memberUid) && isActiveAccount() && isFamilyOwner(familyId) && memberUid != request.auth.uid;
+          && (
+            (isActiveAccount()
+              && isFamilyOwner(familyId)
+              && (memberUid != get(familyPath(familyId)).data.primaryParentUid
+                || (incoming().role == 'parent_owner' && incoming().status == 'active'))
+              && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'updatedAt'])) ||
+            // Previously revoked member re-joins via fresh family_parent invitation
+            (memberUid == request.auth.uid
+              && existing().status == 'revoked'
+              && incoming().status == 'active'
+              && ('claimInviteId' in incoming())
+              && isActiveOrActivatingViaInvite(incoming().claimInviteId)
+              && isValidClaimTransition(incoming().claimInviteId, 'family_parent')
+              && get(invitePath(incoming().claimInviteId)).data.familyId == familyId
+              && get(invitePath(incoming().claimInviteId)).data.roleToGrant == incoming().role
+              && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'claimInviteId', 'updatedAt'])) ||
+            hasPlatformPermission('manage_users')
+          );
+        allow delete: if isValidId(familyId) && isValidId(memberUid) && (
+          (isActiveAccount()
+            && isFamilyOwner(familyId)
+            && memberUid != request.auth.uid
+            && memberUid != get(familyPath(familyId)).data.primaryParentUid) ||
+          hasPlatformPermission('manage_users')
+        );
       }
     }
 
@@ -1936,15 +2016,18 @@ service cloud.firestore {
         existing().parentUid == request.auth.uid ||
         ('familyId' in existing() && existing().familyId != null && isFamilyMember(existing().familyId)) ||
         ('schoolId' in existing() && existing().schoolId != null && isSchoolMember(existing().schoolId)) ||
+        isAutonomousStudentOwner(existing().profileId) ||
         hasPlatformPermission('view_users') ||
         hasPlatformPermission('manage_users') ||
         hasActiveSupportGrant(existing().parentUid)
       );
       allow list: if isVerifiedUser() && (
         existing().parentUid == request.auth.uid ||
+        ('familyId' in existing() && existing().familyId != null && isFamilyMember(existing().familyId)) ||
         hasPlatformPermission('view_users') ||
         hasPlatformPermission('manage_users') ||
-        isSchoolMember(existing().schoolId) ||
+        ('schoolId' in existing() && existing().schoolId != null && isSchoolMember(existing().schoolId)) ||
+        isAutonomousStudentOwner(existing().profileId) ||
         hasActiveSupportGrant(existing().parentUid)
       );
       allow create: if isValidId(linkId)
@@ -1954,19 +2037,37 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
-          // Autonomous family owner creating child link (including atomic new family + first child batch)
+          // 1. Autonomous family manager creating child link (self in atomic batch, or existing active family members)
           (isActiveAccount()
-            && incoming().accessMode == 'manage'
+            && ('familyId' in incoming()) && incoming().familyId != null
+            && (
+              (incoming().parentUid == request.auth.uid
+                && isFamilyManagerAfter(incoming().familyId)
+                && ((getAfter(familyMemberPath(incoming().familyId, request.auth.uid)).data.role in ['parent_owner', 'co_parent'] && incoming().accessMode == 'manage')
+                  || (getAfter(familyMemberPath(incoming().familyId, request.auth.uid)).data.role == 'parent_reader' && incoming().accessMode == 'read_only'))) ||
+              (isFamilyManager(incoming().familyId)
+                && exists(familyMemberPath(incoming().familyId, incoming().parentUid))
+                && get(familyMemberPath(incoming().familyId, incoming().parentUid)).data.status == 'active'
+                && ((get(familyMemberPath(incoming().familyId, incoming().parentUid)).data.role in ['parent_owner', 'co_parent'] && incoming().accessMode == 'manage')
+                  || (get(familyMemberPath(incoming().familyId, incoming().parentUid)).data.role == 'parent_reader' && incoming().accessMode == 'read_only')))
+            )) ||
+          // 2. Active family member syncing own link for a family-owned child (role-matched accessMode)
+          (isActiveAccount()
             && incoming().parentUid == request.auth.uid
             && ('familyId' in incoming()) && incoming().familyId != null
-            && isFamilyOwnerAfter(incoming().familyId)) ||
-          // School admin/staff creating read-only link
+            && isFamilyMember(incoming().familyId)
+            && exists(profilePath(incoming().profileId))
+            && get(profilePath(incoming().profileId)).data.managementOwnerType == 'family'
+            && get(profilePath(incoming().profileId)).data.managementOwnerId == incoming().familyId
+            && ((get(familyMemberPath(incoming().familyId, request.auth.uid)).data.role in ['parent_owner', 'co_parent'] && incoming().accessMode == 'manage')
+              || (get(familyMemberPath(incoming().familyId, request.auth.uid)).data.role == 'parent_reader' && incoming().accessMode == 'read_only'))) ||
+          // 3. School admin/staff creating read-only link
           (isActiveAccount()
             && incoming().accessMode == 'read_only'
             && ('schoolId' in incoming()) && incoming().schoolId != null
             && isSchoolActive(incoming().schoolId)
             && isSchoolAdminOrStaff(incoming().schoolId)) ||
-          // Parent claiming school_parent invitation atomically
+          // 4. Parent claiming school_parent invitation atomically (always read_only)
           (incoming().accessMode == 'read_only'
             && incoming().parentUid == request.auth.uid
             && ('claimInviteId' in incoming())
@@ -1974,7 +2075,22 @@ service cloud.firestore {
             && isValidClaimTransition(incoming().claimInviteId, 'school_parent')
             && get(invitePath(incoming().claimInviteId)).data.profileId == incoming().profileId
             && get(invitePath(incoming().claimInviteId)).data.schoolId == incoming().schoolId) ||
-          // Super Admin or delegated manage_users activation/repair link
+          // 5. Parent claiming student_parent invitation atomically (honors invited accessMode)
+          (incoming().parentUid == request.auth.uid
+            && ('claimInviteId' in incoming())
+            && isActiveOrActivatingViaInvite(incoming().claimInviteId)
+            && isValidClaimTransition(incoming().claimInviteId, 'student_parent')
+            && get(invitePath(incoming().claimInviteId)).data.profileId == incoming().profileId
+            && exists(profilePath(incoming().profileId))
+            && get(profilePath(incoming().profileId)).data.managementOwnerType == 'student'
+            && (
+              ('accessMode' in get(invitePath(incoming().claimInviteId)).data
+                && get(invitePath(incoming().claimInviteId)).data.accessMode != null
+                && get(invitePath(incoming().claimInviteId)).data.accessMode == incoming().accessMode) ||
+              (!('accessMode' in get(invitePath(incoming().claimInviteId)).data) && incoming().accessMode == 'manage') ||
+              (get(invitePath(incoming().claimInviteId)).data.accessMode == null && incoming().accessMode == 'manage')
+            )) ||
+          // 6. Super Admin or delegated manage_users activation/repair link
           hasPlatformPermission('manage_users')
         );
       allow update: if isValidId(linkId)
@@ -1985,17 +2101,60 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
+          // Family owner manages member access/status (primaryParentUid stays active manage)
           (isActiveAccount()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            && 'familyId' in existing() && existing().familyId != null
+            && isFamilyOwner(existing().familyId)
+            && (existing().parentUid != get(familyPath(existing().familyId)).data.primaryParentUid
+              || (incoming().status == 'active' && incoming().accessMode == 'manage'))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['accessMode', 'status', 'parentLabel', 'updatedAt'])) ||
+          // Active family member self-syncs revoked link after valid family_parent rejoin
+          (isActiveAccount()
+            && existing().status == 'revoked'
+            && incoming().status == 'active'
+            && incoming().parentUid == request.auth.uid
+            && 'familyId' in existing() && existing().familyId != null
+            && isFamilyMember(existing().familyId)
+            && ((get(familyMemberPath(existing().familyId, request.auth.uid)).data.role in ['parent_owner', 'co_parent'] && incoming().accessMode == 'manage')
+              || (get(familyMemberPath(existing().familyId, request.auth.uid)).data.role == 'parent_reader' && incoming().accessMode == 'read_only'))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['accessMode', 'claimInviteId', 'status', 'updatedAt'])) ||
+          // Autonomous student toggles parent accessMode ('manage' <-> 'read_only'), label, or revokes
+          (isActiveAccount()
+            && isAutonomousStudentOwner(existing().profileId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['accessMode', 'status', 'parentLabel', 'updatedAt'])) ||
+          // School admin/staff revokes/restores read-only parent link (never escalates accessMode)
+          (isActiveAccount()
+            && 'schoolId' in existing() && existing().schoolId != null
+            && isSchoolActive(existing().schoolId)
+            && isSchoolAdminOrStaff(existing().schoolId)
+            && incoming().accessMode == 'read_only'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+          // Re-claim previously revoked student_parent or school_parent invitation
+          (existing().status == 'revoked'
+            && incoming().status == 'active'
+            && incoming().parentUid == request.auth.uid
+            && ('claimInviteId' in incoming())
+            && isActiveOrActivatingViaInvite(incoming().claimInviteId)
             && (
-              ('familyId' in existing() && existing().familyId != null && isFamilyOwner(existing().familyId)) ||
-              ('schoolId' in existing() && existing().schoolId != null && isSchoolActive(existing().schoolId) && isSchoolAdminOrStaff(existing().schoolId))
-            )) ||
+              (isValidClaimTransition(incoming().claimInviteId, 'school_parent')
+                && incoming().accessMode == 'read_only'
+                && get(invitePath(incoming().claimInviteId)).data.profileId == existing().profileId) ||
+              (isValidClaimTransition(incoming().claimInviteId, 'student_parent')
+                && get(invitePath(incoming().claimInviteId)).data.profileId == existing().profileId
+                && (('accessMode' in get(invitePath(incoming().claimInviteId)).data
+                    && get(invitePath(incoming().claimInviteId)).data.accessMode != null
+                    && get(invitePath(incoming().claimInviteId)).data.accessMode == incoming().accessMode)
+                  || incoming().accessMode == 'manage'))
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly(['accessMode', 'claimInviteId', 'parentLabel', 'status', 'updatedAt'])) ||
           (hasPlatformPermission('manage_users')
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'accessMode', 'familyId', 'schoolId', 'updatedAt']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'accessMode', 'familyId', 'schoolId', 'parentLabel', 'updatedAt']))
         );
       allow delete: if isValidId(linkId) && isVerifiedUser() && (
-        (isActiveAccount() && 'familyId' in existing() && existing().familyId != null && isFamilyOwner(existing().familyId)) ||
+        (isActiveAccount() && 'familyId' in existing() && existing().familyId != null
+          && isFamilyOwner(existing().familyId)
+          && existing().parentUid != get(familyPath(existing().familyId)).data.primaryParentUid) ||
+        (isActiveAccount() && isAutonomousStudentOwner(existing().profileId)) ||
         (isActiveAccount() && 'schoolId' in existing() && existing().schoolId != null && isSchoolActive(existing().schoolId) && isSchoolAdminOrStaff(existing().schoolId)) ||
         hasPlatformPermission('manage_users')
       );
@@ -2067,7 +2226,8 @@ service cloud.firestore {
       allow get: if isValidId(inviteId) && isVerifiedUser() && (
         existing().createdByUid == request.auth.uid ||
         ('schoolId' in existing() && existing().schoolId != null && isSchoolAdminOrStaff(existing().schoolId)) ||
-        ('familyId' in existing() && existing().familyId != null && isFamilyOwner(existing().familyId)) ||
+        ('familyId' in existing() && existing().familyId != null && isFamilyManager(existing().familyId)) ||
+        ('profileId' in existing() && existing().profileId != null && isAutonomousStudentOwner(existing().profileId)) ||
         (existing().status == 'pending'
           && (!('targetEmail' in existing()) || existing().targetEmail == null || (('email' in request.auth.token) && existing().targetEmail.lower() == request.auth.token.email.lower()))) ||
         hasPlatformPermission('view_users') ||
@@ -2077,8 +2237,9 @@ service cloud.firestore {
         existing().createdByUid == request.auth.uid ||
         hasPlatformPermission('view_users') ||
         hasPlatformPermission('manage_users') ||
-        isSchoolAdminOrStaff(existing().schoolId) ||
-        isFamilyOwner(existing().familyId)
+        ('schoolId' in existing() && existing().schoolId != null && isSchoolAdminOrStaff(existing().schoolId)) ||
+        ('familyId' in existing() && existing().familyId != null && isFamilyManager(existing().familyId)) ||
+        ('profileId' in existing() && existing().profileId != null && isAutonomousStudentOwner(existing().profileId))
       );
       allow create: if isValidId(inviteId)
         && isValidInvitation(incoming())
@@ -2096,7 +2257,16 @@ service cloud.firestore {
               && isSchoolAdminOrStaff(incoming().schoolId)) ||
             (incoming().targetType == 'family_student'
               && ('familyId' in incoming()) && incoming().familyId != null
-              && isFamilyOwner(incoming().familyId))
+              && isFamilyManager(incoming().familyId)) ||
+            (incoming().targetType == 'family_parent'
+              && ('familyId' in incoming()) && incoming().familyId != null
+              && isFamilyManager(incoming().familyId)
+              && (incoming().roleToGrant in ['co_parent', 'parent_reader']
+                || (incoming().roleToGrant == 'parent_owner' && isFamilyOwner(incoming().familyId)))) ||
+            (incoming().targetType == 'student_parent'
+              && ('profileId' in incoming()) && incoming().profileId != null
+              && isAutonomousStudentOwner(incoming().profileId)
+              && incoming().roleToGrant == 'parent_affiliated')
           )) ||
           hasPlatformPermission('manage_users') ||
           hasPlatformPermission('manage_schools')
@@ -2111,10 +2281,11 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action 1: Revoke (or supersede on regenerate) by issuer, school admin/staff, family owner, or Super Admin
+          // Action 1: Revoke (or supersede on regenerate) by issuer, school admin/staff, family manager, student owner, or Super Admin
           ((existing().createdByUid == request.auth.uid
               || ('schoolId' in existing() && existing().schoolId != null && isSchoolAdminOrStaff(existing().schoolId))
-              || ('familyId' in existing() && existing().familyId != null && isFamilyOwner(existing().familyId))
+              || ('familyId' in existing() && existing().familyId != null && isFamilyManager(existing().familyId))
+              || ('profileId' in existing() && existing().profileId != null && isAutonomousStudentOwner(existing().profileId))
               || hasPlatformPermission('manage_users'))
             && incoming().status == 'revoked'
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'revokedAt', 'replacedByInviteId', 'updatedAt'])) ||
@@ -2133,6 +2304,7 @@ service cloud.firestore {
       allow delete: if isValidId(inviteId) && isVerifiedUser() && (
         existing().createdByUid == request.auth.uid ||
         ('schoolId' in existing() && existing().schoolId != null && isSchoolAdminOrStaff(existing().schoolId)) ||
+        ('familyId' in existing() && existing().familyId != null && isFamilyManager(existing().familyId)) ||
         hasPlatformPermission('manage_users')
       );
     }
@@ -2143,6 +2315,7 @@ service cloud.firestore {
         existing().createdByUid == request.auth.uid ||
         (!('targetEmail' in existing()) || existing().targetEmail == null || (('email' in request.auth.token) && existing().targetEmail.lower() == request.auth.token.email.lower())) ||
         ('schoolId' in existing() && existing().schoolId != null && isSchoolAdminOrStaff(existing().schoolId)) ||
+        ('familyId' in existing() && existing().familyId != null && isFamilyManager(existing().familyId)) ||
         hasPlatformPermission('view_users') ||
         hasPlatformPermission('manage_users')
       );
@@ -2158,6 +2331,8 @@ service cloud.firestore {
       allow delete: if isValidId(tokenHash) && isVerifiedUser() && (
         existing().createdByUid == request.auth.uid ||
         ('schoolId' in existing() && existing().schoolId != null && isSchoolAdminOrStaff(existing().schoolId)) ||
+        ('familyId' in existing() && existing().familyId != null && isFamilyManager(existing().familyId)) ||
+        isValidAnyClaimTransition(existing().inviteId) ||
         hasPlatformPermission('manage_users')
       );
     }

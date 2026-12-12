@@ -21,12 +21,15 @@ import {
   AcademicProfile,
   AcademicRegulationRecord,
   AcademicYearRecord,
+  AccessMode,
   AccountFamilyLink,
   AccountProfile,
   AccountSchoolLink,
   ConsentStatus,
   EvaluationType,
   ExamSession,
+  FamilyMember,
+  FamilyRole,
   FamilySchoolLink,
   FamilyStudentLink,
   Grade,
@@ -247,7 +250,8 @@ export function subscribeAccountLinks(
 
 export async function loadAccessibleAcademicProfiles(
   uid: string,
-  studentLinks: FamilyStudentLink[]
+  studentLinks: FamilyStudentLink[],
+  familyLinks: AccountFamilyLink[] = []
 ): Promise<AcademicProfile[]> {
   const profileMap = new Map<string, AcademicProfile>();
 
@@ -266,7 +270,29 @@ export async function loadAccessibleAcademicProfiles(
     handleFirestoreError(auth, error, OperationType.LIST, 'academicProfiles');
   }
 
-  // 2. Profiles referenced via active familyStudentLinks (autonomous or affiliated parents)
+  // 2. Profiles managed by families where the user is an active member
+  if (familyLinks.length > 0) {
+    await Promise.all(
+      familyLinks.map(async (fl) => {
+        try {
+          const famProfilesQuery = query(
+            collection(db, 'academicProfiles'),
+            where('managementOwnerType', '==', 'family'),
+            where('managementOwnerId', '==', fl.familyId),
+            limit(30)
+          );
+          const famSnap = await getDocs(famProfilesQuery);
+          famSnap.docs.forEach((d) => {
+            profileMap.set(d.id, { id: d.id, ...(d.data() as Omit<AcademicProfile, 'id'>) });
+          });
+        } catch {
+          // Fallback silently to direct studentLinks below if family membership was revoked
+        }
+      })
+    );
+  }
+
+  // 3. Profiles referenced via active familyStudentLinks (autonomous or affiliated parents)
   const missingIds = studentLinks.map((l) => l.profileId).filter((id) => !profileMap.has(id));
   await Promise.all(
     missingIds.map(async (profileId) => {
@@ -337,6 +363,18 @@ export async function createFamilyAndChild(
   const linkId = `${uid}_${profileId}`;
 
   try {
+    let activeMembers: FamilyMember[] = [];
+    if (existingFamilyId) {
+      const membersSnap = await getDocs(
+        query(
+          collection(db, 'families', existingFamilyId, 'members'),
+          where('status', '==', 'active'),
+          limit(30)
+        )
+      );
+      activeMembers = membersSnap.docs.map((d) => d.data() as FamilyMember);
+    }
+
     const batch = writeBatch(db);
 
     if (!existingFamilyId) {
@@ -380,16 +418,40 @@ export async function createFamilyAndChild(
       updatedAt: serverTimestamp(),
     });
 
+    const currentMember = activeMembers.find((m) => m.uid === uid);
+    const currentAccessMode: AccessMode =
+      currentMember?.role === 'parent_reader' ? 'read_only' : 'manage';
+
     batch.set(doc(db, 'familyStudentLinks', linkId), {
       parentUid: uid,
       profileId,
       familyId,
       schoolId: null,
-      accessMode: 'manage',
+      parentLabel: (currentMember?.displayName || parentDisplayName || 'Parent').slice(0, 120),
+      accessMode: currentAccessMode,
       status: 'active',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+
+    // Auto-link all other active co-parents/readers of the shared family to the new child
+    activeMembers
+      .filter((m) => m.uid !== uid && m.status === 'active')
+      .forEach((member) => {
+        const memberAccess: AccessMode =
+          member.role === 'parent_reader' ? 'read_only' : 'manage';
+        batch.set(doc(db, 'familyStudentLinks', `${member.uid}_${profileId}`), {
+          parentUid: member.uid,
+          profileId,
+          familyId,
+          schoolId: null,
+          parentLabel: (member.displayName || 'Co-parent').slice(0, 120),
+          accessMode: memberAccess,
+          status: 'active',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
 
     await batch.commit();
 
@@ -1663,32 +1725,36 @@ export async function schoolCreateStudentAndFamily(params: {
       inviteUrl: buildInviteAcceptanceUrl(studentToken),
     });
 
-    // Optional parent profile/link & invite
+    // Optional parent profile/link & invite (keyed per inviteId so multiple parents can be pending simultaneously)
     let parentCode: string | undefined;
     if (params.parentLabel && params.parentLabel.trim()) {
-      const fsLinkId = `${params.schoolId}_${profileId}`;
+      parentCode = generateInviteCode();
+      const parentToken = generateInviteToken();
+      const parentInviteId = await hashInviteCode(parentCode);
+      const parentTokenHash = await hashInviteSecret(parentToken, 'token');
+      const cleanParentLabel = params.parentLabel.trim().slice(0, 120);
+
+      const fsLinkId = `${params.schoolId}_${parentInviteId}`;
       batch.set(doc(db, 'familySchoolLinks', fsLinkId), {
         schoolId: params.schoolId,
         profileId,
-        parentLabel: params.parentLabel.trim().slice(0, 120),
+        parentLabel: cleanParentLabel,
         parentUid: null,
+        claimInviteId: parentInviteId,
         status: 'pending',
         createdByUid: params.uid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
 
-      parentCode = generateInviteCode();
-      const parentToken = generateInviteToken();
-      const parentInviteId = await hashInviteCode(parentCode);
-      const parentTokenHash = await hashInviteSecret(parentToken, 'token');
       const parentInvitePayload: Record<string, unknown> = {
         targetType: 'school_parent',
         schoolId: params.schoolId,
         schoolName: params.schoolName.slice(0, 160),
         profileId,
-        profileLabel: `${fullName} (Parent: ${params.parentLabel.trim()})`.slice(0, 160),
+        profileLabel: `${fullName} (${cleanParentLabel})`.slice(0, 160),
         roleToGrant: 'parent_affiliated',
+        relationLabel: cleanParentLabel,
         tokenHash: parentTokenHash,
         inviterName: params.schoolName.slice(0, 120),
         status: 'pending',
@@ -1797,6 +1863,146 @@ export async function updateSchoolMemberRole(
     });
   } catch (error) {
     handleFirestoreError(auth, error, OperationType.UPDATE, `schools/${schoolId}/members/${memberUid}`);
+  }
+}
+
+export async function updateSchoolMemberStatus(
+  schoolId: string,
+  memberUid: string,
+  status: 'active' | 'suspended'
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'schools', schoolId, 'members', memberUid), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.UPDATE, `schools/${schoolId}/members/${memberUid}`);
+  }
+}
+
+export async function removeSchoolMember(schoolId: string, memberUid: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'schools', schoolId, 'members', memberUid));
+    await deleteDoc(doc(db, 'accounts', memberUid, 'schoolLinks', schoolId)).catch(() => null);
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.DELETE, `schools/${schoolId}/members/${memberUid}`);
+  }
+}
+
+export async function issueSchoolParentInvitation(params: {
+  uid: string;
+  schoolId: string;
+  schoolName: string;
+  profileId: string;
+  studentName: string;
+  parentLabel: string;
+  parentEmail?: string;
+  inviterName?: string;
+  validityHours?: number;
+}): Promise<{ inviteId: string; code: string; token: string; inviteUrl: string }> {
+  const code = generateInviteCode();
+  const token = generateInviteToken();
+  const inviteId = await hashInviteCode(code);
+  const tokenHash = await hashInviteSecret(token, 'token');
+  const hours = Math.min(Math.max(Number(params.validityHours || DEFAULT_INVITATION_VALIDITY_HOURS), 1), 8760);
+  const expiresAt = Timestamp.fromDate(new Date(Date.now() + hours * 60 * 60 * 1000));
+  const cleanLabel = params.parentLabel.trim().slice(0, 120) || 'Parent / Tuteur';
+  const cleanEmail = params.parentEmail?.trim() ? params.parentEmail.trim().toLowerCase() : null;
+
+  try {
+    const batch = writeBatch(db);
+    const invitePayload: Record<string, unknown> = {
+      targetType: 'school_parent',
+      schoolId: params.schoolId,
+      schoolName: params.schoolName.slice(0, 160),
+      profileId: params.profileId,
+      profileLabel: `${params.studentName} (${cleanLabel})`.slice(0, 160),
+      roleToGrant: 'parent_affiliated',
+      relationLabel: cleanLabel,
+      tokenHash,
+      inviterName: (params.inviterName || params.schoolName).trim().slice(0, 120),
+      status: 'pending',
+      usedCount: 0,
+      expiresAt,
+      createdByUid: params.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (cleanEmail) {
+      invitePayload.targetEmail = cleanEmail;
+    }
+
+    batch.set(doc(db, 'invitations', inviteId), invitePayload);
+    batch.set(doc(db, 'inviteTokenIndex', tokenHash), {
+      inviteId,
+      schoolId: params.schoolId,
+      targetEmail: cleanEmail,
+      createdByUid: params.uid,
+      expiresAt,
+      createdAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'familySchoolLinks', `${params.schoolId}_${inviteId}`), {
+      schoolId: params.schoolId,
+      profileId: params.profileId,
+      parentLabel: cleanLabel,
+      parentUid: null,
+      claimInviteId: inviteId,
+      status: 'pending',
+      createdByUid: params.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+    const inviteUrl = buildInviteAcceptanceUrl(token);
+    storeGeneratedInviteSecrets(inviteId, { code, token, inviteUrl });
+    return { inviteId, code, token, inviteUrl };
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.CREATE, `familySchoolLinks/${params.schoolId}_${inviteId}`);
+  }
+}
+
+export async function revokeSchoolParentLink(
+  schoolId: string,
+  fsLink: FamilySchoolLink
+): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'familySchoolLinks', fsLink.id), {
+      status: 'revoked',
+      updatedAt: serverTimestamp(),
+    });
+
+    if (fsLink.parentUid) {
+      const fslRef = doc(db, 'familyStudentLinks', `${fsLink.parentUid}_${fsLink.profileId}`);
+      const fslSnap = await getDoc(fslRef).catch(() => null);
+      if (fslSnap?.exists() && fslSnap.data()?.schoolId === schoolId) {
+        batch.update(fslRef, {
+          status: 'revoked',
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+
+    if (fsLink.claimInviteId && fsLink.status === 'pending') {
+      const invRef = doc(db, 'invitations', fsLink.claimInviteId);
+      const invSnap = await getDoc(invRef).catch(() => null);
+      if (invSnap?.exists() && invSnap.data()?.status === 'pending') {
+        batch.update(invRef, {
+          status: 'revoked',
+          revokedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        if (invSnap.data()?.tokenHash) {
+          batch.delete(doc(db, 'inviteTokenIndex', invSnap.data()!.tokenHash));
+        }
+      }
+    }
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.UPDATE, `familySchoolLinks/${fsLink.id}`);
   }
 }
 
@@ -2028,7 +2234,9 @@ export async function verifyInvitationPreview(
     inviteId,
     targetType: invite.targetType,
     roleToGrant: invite.roleToGrant,
-    organizationName: invite.schoolName || (invite.familyId ? 'Espace Famille' : 'TRIMO'),
+    accessMode: invite.accessMode || null,
+    relationLabel: invite.relationLabel || null,
+    organizationName: invite.schoolName || invite.familyName || (invite.familyId ? 'Espace Famille' : 'TRIMO'),
     profileLabel: invite.profileLabel || invite.roleToGrant,
     inviterName: invite.inviterName || 'Administrateur TRIMO',
     targetEmail: invite.targetEmail || null,
@@ -2049,8 +2257,11 @@ export async function issueInvitation(params: {
   schoolId?: string;
   schoolName?: string;
   familyId?: string;
+  familyName?: string;
   profileId?: string;
   profileLabel?: string;
+  accessMode?: AccessMode;
+  relationLabel?: string;
   targetEmail?: string;
   validityHours?: number;
 }): Promise<{ inviteId: string; code: string; token: string; inviteUrl: string }> {
@@ -2065,8 +2276,11 @@ export async function issueInvitation(params: {
       schoolId: params.schoolId,
       schoolName: params.schoolName,
       familyId: params.familyId,
+      familyName: params.familyName,
       profileId: params.profileId,
       profileLabel: params.profileLabel,
+      accessMode: params.accessMode,
+      relationLabel: params.relationLabel,
       targetEmail: params.targetEmail,
       inviterName: params.inviterName,
     });
@@ -2104,8 +2318,11 @@ export async function issueInvitation(params: {
     if (params.schoolId) payload.schoolId = params.schoolId;
     if (params.schoolName) payload.schoolName = params.schoolName.slice(0, 160);
     if (params.familyId) payload.familyId = params.familyId;
+    if (params.familyName) payload.familyName = params.familyName.slice(0, 160);
     if (params.profileId) payload.profileId = params.profileId;
     if (params.profileLabel) payload.profileLabel = params.profileLabel.slice(0, 160);
+    if (params.accessMode) payload.accessMode = params.accessMode;
+    if (params.relationLabel?.trim()) payload.relationLabel = params.relationLabel.trim().slice(0, 120);
     if (cleanEmail) payload.targetEmail = cleanEmail;
 
     batch.set(doc(db, 'invitations', inviteId), payload);
@@ -2199,9 +2416,12 @@ export async function regenerateInvitation(
       schoolId: oldInvite.schoolId || null,
       schoolName: oldInvite.schoolName || null,
       familyId: oldInvite.familyId || null,
+      familyName: oldInvite.familyName || null,
       profileId: oldInvite.profileId || null,
       profileLabel: oldInvite.profileLabel || null,
       roleToGrant: oldInvite.roleToGrant,
+      accessMode: oldInvite.accessMode || null,
+      relationLabel: oldInvite.relationLabel || null,
       targetEmail: oldInvite.targetEmail || null,
       tokenHash: newTokenHash,
       inviterName: (oldInvite.inviterName || inviterName || 'Administrateur TRIMO').trim().slice(0, 120),
@@ -2329,7 +2549,7 @@ export async function claimInvitationByCodeOrToken(
   input: { code?: string; token?: string },
   autonomousProfileToTransfer?: AcademicProfile | null,
   eligibilityContext?: { account?: AccountProfile | null; latestRequest?: RegistrationRequest | null }
-): Promise<{ targetType: InvitationTargetType; profileId?: string; schoolId?: string }> {
+): Promise<{ targetType: InvitationTargetType; profileId?: string; schoolId?: string; familyId?: string }> {
   if (eligibilityContext?.account) {
     const elig = canAccountClaimInvitation({
       accountStatus: eligibilityContext.account.accountStatus,
@@ -2344,7 +2564,7 @@ export async function claimInvitationByCodeOrToken(
   try {
     const fn = httpsCallable<
       { code?: string; token?: string; autonomousProfileId?: string | null },
-      { targetType: InvitationTargetType; profileId?: string; schoolId?: string }
+      { targetType: InvitationTargetType; profileId?: string; schoolId?: string; familyId?: string }
     >(getFunctions(), 'claimInvitation');
     const res = await fn({
       code: input.code,
@@ -2403,7 +2623,7 @@ export async function claimInvitationByCodeOrToken(
       const spaceHint =
         invite.targetType === 'school_staff'
           ? 'school'
-          : invite.targetType === 'school_parent'
+          : ['school_parent', 'family_parent', 'student_parent'].includes(invite.targetType)
             ? 'family'
             : 'student';
       batch.update(doc(db, 'accounts', user.uid), {
@@ -2415,41 +2635,69 @@ export async function claimInvitationByCodeOrToken(
       });
     }
 
+    let resolvedProfileId = invite.profileId || autonomousProfileToTransfer?.id;
+
     if (invite.targetType === 'school_parent' && invite.schoolId && invite.profileId) {
       const linkId = `${user.uid}_${invite.profileId}`;
-      batch.set(doc(db, 'familyStudentLinks', linkId), {
-        parentUid: user.uid,
-        profileId: invite.profileId,
-        schoolId: invite.schoolId,
-        accessMode: 'read_only',
-        claimInviteId: inviteId,
-        status: 'active',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      const fslRef = doc(db, 'familyStudentLinks', linkId);
+      const existingFsl = await getDoc(fslRef).catch(() => null);
+      const parentLabel = (invite.relationLabel || user.displayName || user.email || 'Parent').slice(0, 120);
 
-      const pendingFsRef = doc(db, 'familySchoolLinks', `${invite.schoolId}_${invite.profileId}`);
-      const pendingFsSnap = await getDoc(pendingFsRef);
-      if (pendingFsSnap.exists() && pendingFsSnap.data().status === 'pending') {
-        batch.update(pendingFsRef, {
+      if (existingFsl?.exists() && existingFsl.data()?.status === 'revoked') {
+        batch.update(fslRef, {
+          accessMode: 'read_only',
+          claimInviteId: inviteId,
+          parentLabel,
+          status: 'active',
+          updatedAt: serverTimestamp(),
+        });
+      } else if (!existingFsl?.exists()) {
+        batch.set(fslRef, {
+          parentUid: user.uid,
+          profileId: invite.profileId,
+          schoolId: invite.schoolId,
+          parentLabel,
+          accessMode: 'read_only',
+          claimInviteId: inviteId,
+          status: 'active',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const perInviteFsRef = doc(db, 'familySchoolLinks', `${invite.schoolId}_${inviteId}`);
+      const perInviteFsSnap = await getDoc(perInviteFsRef).catch(() => null);
+      if (perInviteFsSnap?.exists() && perInviteFsSnap.data()?.status === 'pending') {
+        batch.update(perInviteFsRef, {
           parentUid: user.uid,
           claimInviteId: inviteId,
           status: 'active',
           updatedAt: serverTimestamp(),
         });
       } else {
-        const fsId = `${invite.schoolId}_${user.uid}_${invite.profileId}`;
-        batch.set(doc(db, 'familySchoolLinks', fsId), {
-          schoolId: invite.schoolId,
-          profileId: invite.profileId,
-          parentLabel: user.displayName || user.email || 'Parent',
-          parentUid: user.uid,
-          claimInviteId: inviteId,
-          status: 'active',
-          createdByUid: user.uid,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        const legacyFsRef = doc(db, 'familySchoolLinks', `${invite.schoolId}_${invite.profileId}`);
+        const legacyFsSnap = await getDoc(legacyFsRef).catch(() => null);
+        if (legacyFsSnap?.exists() && legacyFsSnap.data()?.status === 'pending') {
+          batch.update(legacyFsRef, {
+            parentUid: user.uid,
+            claimInviteId: inviteId,
+            status: 'active',
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          const fsId = `${invite.schoolId}_${user.uid}_${inviteId}`;
+          batch.set(doc(db, 'familySchoolLinks', fsId), {
+            schoolId: invite.schoolId,
+            profileId: invite.profileId,
+            parentLabel,
+            parentUid: user.uid,
+            claimInviteId: inviteId,
+            status: 'active',
+            createdByUid: user.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
       }
     } else if (invite.targetType === 'school_student' && invite.schoolId) {
       if (invite.profileId) {
@@ -2515,6 +2763,80 @@ export async function claimInvitationByCodeOrToken(
       } else {
         throw new Error('INVITE_NEEDS_AUTONOMOUS_PROFILE');
       }
+    } else if (invite.targetType === 'family_parent' && invite.familyId) {
+      const grantedRole: FamilyRole =
+        invite.roleToGrant === 'parent_owner' ||
+        invite.roleToGrant === 'co_parent' ||
+        invite.roleToGrant === 'parent_reader'
+          ? invite.roleToGrant
+          : 'co_parent';
+      const displayName = (invite.relationLabel || user.displayName || user.email || 'Co-parent').slice(0, 120);
+      const resolvedFamilyName = (invite.familyName || 'Espace Famille').slice(0, 160);
+
+      const memberRef = doc(db, 'families', invite.familyId, 'members', user.uid);
+      const memberSnap = await getDoc(memberRef).catch(() => null);
+      if (memberSnap?.exists() && memberSnap.data()?.status === 'revoked') {
+        batch.update(memberRef, {
+          displayName,
+          role: grantedRole,
+          status: 'active',
+          claimInviteId: inviteId,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(memberRef, {
+          uid: user.uid,
+          displayName,
+          role: grantedRole,
+          claimInviteId: inviteId,
+          status: 'active',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const accFamRef = doc(db, 'accounts', user.uid, 'familyLinks', invite.familyId);
+      const accFamSnap = await getDoc(accFamRef).catch(() => null);
+      if (accFamSnap?.exists()) {
+        batch.update(accFamRef, {
+          familyName: resolvedFamilyName,
+          role: grantedRole,
+        });
+      } else {
+        batch.set(accFamRef, {
+          familyId: invite.familyId,
+          familyName: resolvedFamilyName,
+          role: grantedRole,
+          createdAt: serverTimestamp(),
+        });
+      }
+    } else if (invite.targetType === 'student_parent' && invite.profileId) {
+      const accessMode: AccessMode = invite.accessMode === 'read_only' ? 'read_only' : 'manage';
+      const parentLabel = (invite.relationLabel || user.displayName || user.email || 'Parent').slice(0, 120);
+      const fslRef = doc(db, 'familyStudentLinks', `${user.uid}_${invite.profileId}`);
+      const existingFsl = await getDoc(fslRef).catch(() => null);
+      if (existingFsl?.exists() && existingFsl.data()?.status === 'revoked') {
+        batch.update(fslRef, {
+          accessMode,
+          claimInviteId: inviteId,
+          parentLabel,
+          status: 'active',
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(fslRef, {
+          parentUid: user.uid,
+          profileId: invite.profileId,
+          familyId: null,
+          schoolId: null,
+          parentLabel,
+          accessMode,
+          claimInviteId: inviteId,
+          status: 'active',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
     } else if (invite.targetType === 'school_staff' && invite.schoolId) {
       const role: SchoolRole =
         invite.roleToGrant === 'school_admin' ||
@@ -2541,12 +2863,76 @@ export async function claimInvitationByCodeOrToken(
     }
 
     await batch.commit();
+
+    // Step B for family_parent: now that membership is active, backfill familyStudentLinks for existing family children
+    if (invite.targetType === 'family_parent' && invite.familyId) {
+      const grantedRole: FamilyRole =
+        invite.roleToGrant === 'parent_owner' ||
+        invite.roleToGrant === 'co_parent' ||
+        invite.roleToGrant === 'parent_reader'
+          ? invite.roleToGrant
+          : 'co_parent';
+      const accessMode: AccessMode = grantedRole === 'parent_reader' ? 'read_only' : 'manage';
+      const parentLabel = (invite.relationLabel || user.displayName || user.email || 'Co-parent').slice(0, 120);
+
+      const childrenSnap = await getDocs(
+        query(
+          collection(db, 'academicProfiles'),
+          where('managementOwnerType', '==', 'family'),
+          where('managementOwnerId', '==', invite.familyId),
+          limit(30)
+        )
+      );
+
+      if (!childrenSnap.empty) {
+        if (!resolvedProfileId) {
+          resolvedProfileId = childrenSnap.docs[0].id;
+        }
+        const linkBatch = writeBatch(db);
+        let opsCount = 0;
+        for (const childDoc of childrenSnap.docs) {
+          const linkRef = doc(db, 'familyStudentLinks', `${user.uid}_${childDoc.id}`);
+          const existingSnap = await getDoc(linkRef).catch(() => null);
+          if (!existingSnap?.exists()) {
+            linkBatch.set(linkRef, {
+              parentUid: user.uid,
+              profileId: childDoc.id,
+              familyId: invite.familyId,
+              schoolId: null,
+              parentLabel,
+              accessMode,
+              claimInviteId: inviteId,
+              status: 'active',
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            opsCount++;
+          } else if (
+            existingSnap.data()?.status === 'revoked' ||
+            existingSnap.data()?.accessMode !== accessMode
+          ) {
+            linkBatch.update(linkRef, {
+              accessMode,
+              claimInviteId: inviteId,
+              status: 'active',
+              updatedAt: serverTimestamp(),
+            });
+            opsCount++;
+          }
+        }
+        if (opsCount > 0) {
+          await linkBatch.commit();
+        }
+      }
+    }
+
     await resetClientInviteAttempts(user.uid);
 
     return {
       targetType: invite.targetType,
-      profileId: invite.profileId || autonomousProfileToTransfer?.id,
+      profileId: resolvedProfileId,
       schoolId: invite.schoolId || undefined,
+      familyId: invite.familyId || undefined,
     };
   } catch (error) {
     if (error instanceof Error && KNOWN_INVITE_ERRORS.has(error.message)) {
@@ -2561,7 +2947,7 @@ export async function claimInvitationByCode(
   rawCode: string,
   autonomousProfileToTransfer?: AcademicProfile | null,
   eligibilityContext?: { account?: AccountProfile | null; latestRequest?: RegistrationRequest | null }
-): Promise<{ targetType: InvitationTargetType; profileId?: string; schoolId?: string }> {
+): Promise<{ targetType: InvitationTargetType; profileId?: string; schoolId?: string; familyId?: string }> {
   return claimInvitationByCodeOrToken(user, { code: rawCode }, autonomousProfileToTransfer, eligibilityContext);
 }
 
@@ -2672,5 +3058,159 @@ export async function migrateLocalStorageToProfile(
     };
   } catch (error) {
     handleFirestoreError(auth, error, OperationType.WRITE, `academicProfiles/${profileId}`);
+  }
+}
+
+// =============================================================================
+// MULTI-PARENT FAMILY & AUTONOMOUS STUDENT CO-MANAGEMENT
+// =============================================================================
+export function subscribeFamilyMembers(
+  familyId: string,
+  onMembers: (members: FamilyMember[]) => void
+): Unsubscribe {
+  return onSnapshot(
+    query(collection(db, 'families', familyId, 'members'), limit(40)),
+    (snap) => {
+      onMembers(
+        snap.docs
+          .map((d) => d.data() as FamilyMember)
+          .filter((m) => m.status === 'active')
+      );
+    },
+    (error) => handleFirestoreError(auth, error, OperationType.LIST, `families/${familyId}/members`)
+  );
+}
+
+export async function updateFamilyMemberRole(
+  familyId: string,
+  memberUid: string,
+  role: FamilyRole,
+  childProfileIds: string[]
+): Promise<void> {
+  const accessMode: AccessMode = role === 'parent_reader' ? 'read_only' : 'manage';
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'families', familyId, 'members', memberUid), {
+      role,
+      updatedAt: serverTimestamp(),
+    });
+
+    for (const profileId of childProfileIds) {
+      const fslRef = doc(db, 'familyStudentLinks', `${memberUid}_${profileId}`);
+      const fslSnap = await getDoc(fslRef).catch(() => null);
+      if (fslSnap?.exists() && fslSnap.data()?.familyId === familyId) {
+        batch.update(fslRef, {
+          accessMode,
+          status: 'active',
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+
+    await batch.commit();
+    // Best-effort sync of member's personal familyLink metadata
+    await updateDoc(doc(db, 'accounts', memberUid, 'familyLinks', familyId), { role }).catch(
+      () => null
+    );
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.UPDATE, `families/${familyId}/members/${memberUid}`);
+  }
+}
+
+export async function revokeFamilyMember(
+  familyId: string,
+  memberUid: string,
+  childProfileIds: string[]
+): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'families', familyId, 'members', memberUid), {
+      status: 'revoked',
+      updatedAt: serverTimestamp(),
+    });
+
+    for (const profileId of childProfileIds) {
+      const fslRef = doc(db, 'familyStudentLinks', `${memberUid}_${profileId}`);
+      const fslSnap = await getDoc(fslRef).catch(() => null);
+      if (fslSnap?.exists() && fslSnap.data()?.familyId === familyId) {
+        batch.update(fslRef, {
+          status: 'revoked',
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+
+    await batch.commit();
+    await deleteDoc(doc(db, 'accounts', memberUid, 'familyLinks', familyId)).catch(() => null);
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.UPDATE, `families/${familyId}/members/${memberUid}`);
+  }
+}
+
+export function subscribeProfileParentLinks(
+  profileId: string,
+  onLinks: (links: FamilyStudentLink[]) => void
+): Unsubscribe {
+  return onSnapshot(
+    query(collection(db, 'familyStudentLinks'), where('profileId', '==', profileId), limit(40)),
+    (snap) => {
+      onLinks(
+        snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<FamilyStudentLink, 'id'>) }))
+          .filter((l) => l.status === 'active')
+      );
+    },
+    (error) => handleFirestoreError(auth, error, OperationType.LIST, 'familyStudentLinks')
+  );
+}
+
+export function subscribeProfileInvitations(
+  profileId: string,
+  onInvites: (invites: Invitation[]) => void
+): Unsubscribe {
+  return onSnapshot(
+    query(collection(db, 'invitations'), where('profileId', '==', profileId), limit(50)),
+    (snap) => {
+      const items = snap.docs
+        .map((d) => ({ id: d.id, ...(d.data() as Omit<Invitation, 'id'>) }))
+        .sort((a, b) => {
+          const am = typeof a.createdAt?.toMillis === 'function' ? a.createdAt.toMillis() : 0;
+          const bm = typeof b.createdAt?.toMillis === 'function' ? b.createdAt.toMillis() : 0;
+          return bm - am;
+        });
+      onInvites(items);
+    },
+    () => onInvites([])
+  );
+}
+
+export async function updateStudentParentAccessMode(
+  parentUid: string,
+  profileId: string,
+  accessMode: AccessMode
+): Promise<void> {
+  const linkId = `${parentUid}_${profileId}`;
+  try {
+    await updateDoc(doc(db, 'familyStudentLinks', linkId), {
+      accessMode,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.UPDATE, `familyStudentLinks/${linkId}`);
+  }
+}
+
+export async function revokeStudentParentLink(
+  parentUid: string,
+  profileId: string
+): Promise<void> {
+  const linkId = `${parentUid}_${profileId}`;
+  try {
+    await updateDoc(doc(db, 'familyStudentLinks', linkId), {
+      status: 'revoked',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.UPDATE, `familyStudentLinks/${linkId}`);
   }
 }

@@ -71,6 +71,7 @@ interface SpaceSelectionScreenProps {
     targetType: InvitationTargetType;
     profileId?: string;
     schoolId?: string;
+    familyId?: string;
   }) => Promise<void>;
   t: any;
 }
@@ -113,6 +114,7 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
     targetType: InvitationTargetType;
     profileId?: string;
     schoolId?: string;
+    familyId?: string;
     organizationName: string;
   } | null>(null);
   const [showNotifs, setShowNotifs] = useState(false);
@@ -211,6 +213,10 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
     switch (targetType) {
       case 'school_parent':
         return t.myParentSpace;
+      case 'family_parent':
+        return t.inviteTargetFamilyParent || t.myParentSpace;
+      case 'student_parent':
+        return t.inviteTargetStudentParent || t.myParentSpace;
       case 'school_staff':
         return t.mySchoolSpace;
       case 'school_student':
@@ -219,6 +225,24 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
       default:
         return targetType;
     }
+  };
+
+  const formatInviteRoleAccessLabel = (item: InvitationPreview): string | null => {
+    if (item.targetType === 'family_parent') {
+      if (item.roleToGrant === 'parent_owner') return t.familyRoleOwner;
+      if (item.roleToGrant === 'parent_reader') return t.familyRoleReader;
+      return t.familyRoleCoParent;
+    }
+    if (item.targetType === 'student_parent') {
+      return item.accessMode === 'read_only' ? t.accessModeReadOnlyOption : t.accessModeManageOption;
+    }
+    if (item.targetType === 'school_parent') {
+      return t.accessModeReadOnlyOption;
+    }
+    if (item.targetType === 'school_staff') {
+      return formatSchoolRole(item.roleToGrant);
+    }
+    return null;
   };
 
   const formatSchoolRole = (role: string): string => {
@@ -388,7 +412,11 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
               onClick={() => {
                 if (claimedResult.targetType === 'school_staff') {
                   onSelectSpace('school', claimedResult.schoolId);
-                } else if (claimedResult.targetType === 'school_parent') {
+                } else if (
+                  claimedResult.targetType === 'school_parent' ||
+                  claimedResult.targetType === 'family_parent' ||
+                  claimedResult.targetType === 'student_parent'
+                ) {
                   onSelectSpace('family');
                 } else {
                   onSelectSpace('student');
@@ -490,7 +518,10 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
                         <div className="flex justify-between gap-2">
                           <dt className="font-medium text-slate-500">{t.spaceCardOrgLabel} :</dt>
                           <dd className="text-right">
-                            {familyLinks[0]?.familyName || (language === 'fr' ? 'Suivi familial' : 'Family tracking')}
+                            {familyLinks.length > 1
+                              ? `${familyLinks[0].familyName} (+${familyLinks.length - 1})`
+                              : familyLinks[0]?.familyName ||
+                                (language === 'fr' ? 'Suivi familial' : 'Family tracking')}
                           </dd>
                         </div>
                       </dl>
@@ -753,6 +784,14 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
                         {preview.inviterName}
                       </dd>
                     </div>
+                    {formatInviteRoleAccessLabel(preview) && (
+                      <div className="sm:col-span-2">
+                        <dt className="text-slate-500 text-xs">{t.invitePreviewAccessLabel} :</dt>
+                        <dd className="font-semibold text-indigo-700 dark:text-indigo-300">
+                          {formatInviteRoleAccessLabel(preview)}
+                        </dd>
+                      </div>
+                    )}
                     {preview.targetEmail && (
                       <div className="sm:col-span-2">
                         <dt className="text-slate-500 text-xs">{t.invitePreviewEmailLabel} :</dt>

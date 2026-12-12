@@ -20,10 +20,24 @@ export type ConsentStatus = 'pending' | 'granted' | 'denied';
 export type WorkspaceSpace = 'student' | 'family' | 'school';
 export type ManagementOwnerType = 'student' | 'family' | 'school';
 export type SchoolRole = 'school_admin' | 'staff' | 'teacher';
-export type FamilyRole = 'parent_owner' | 'co_parent';
+export type FamilyRole = 'parent_owner' | 'co_parent' | 'parent_reader';
 export type AccessMode = 'manage' | 'read_only';
-export type InvitationTargetType = 'school_parent' | 'school_student' | 'family_student' | 'school_staff';
-export type InvitationRole = 'school_admin' | 'staff' | 'teacher' | 'parent_affiliated' | 'student_affiliated';
+export type InvitationTargetType =
+  | 'school_parent'
+  | 'school_student'
+  | 'family_student'
+  | 'school_staff'
+  | 'family_parent'
+  | 'student_parent';
+export type InvitationRole =
+  | 'school_admin'
+  | 'staff'
+  | 'teacher'
+  | 'parent_affiliated'
+  | 'student_affiliated'
+  | 'parent_owner'
+  | 'co_parent'
+  | 'parent_reader';
 
 export type PlatformRole = 'root_owner' | 'platform_admin' | 'platform_support';
 export type PlatformPermission =
@@ -518,15 +532,28 @@ export interface Family {
   createdAt?: any;
 }
 
+export interface FamilyMember {
+  uid: string;
+  displayName: string;
+  role: FamilyRole;
+  status: 'active' | 'revoked';
+  claimInviteId?: string | null;
+  createdAt?: any;
+  updatedAt?: any;
+}
+
 export interface FamilyStudentLink {
   id: string;
   parentUid: string;
   profileId: string;
   familyId?: string | null;
   schoolId?: string | null;
+  parentLabel?: string | null;
   accessMode: AccessMode;
+  claimInviteId?: string | null;
   status: 'active' | 'revoked';
   createdAt?: any;
+  updatedAt?: any;
 }
 
 export interface FamilySchoolLink {
@@ -535,6 +562,7 @@ export interface FamilySchoolLink {
   profileId: string;
   parentLabel: string;
   parentUid?: string | null;
+  claimInviteId?: string | null;
   status: 'pending' | 'active' | 'revoked';
   createdByUid: string;
   createdAt?: any;
@@ -546,9 +574,12 @@ export interface Invitation {
   schoolId?: string | null;
   schoolName?: string | null;
   familyId?: string | null;
+  familyName?: string | null;
   profileId?: string | null;
   profileLabel?: string | null;
   roleToGrant: InvitationRole;
+  accessMode?: AccessMode | null;
+  relationLabel?: string | null;
   targetEmail?: string | null;
   tokenHash?: string | null;
   inviterName?: string | null;
@@ -568,6 +599,8 @@ export interface InvitationPreview {
   inviteId: string;
   targetType: InvitationTargetType;
   roleToGrant: InvitationRole;
+  accessMode?: AccessMode | null;
+  relationLabel?: string | null;
   organizationName: string;
   profileLabel: string;
   inviterName: string;

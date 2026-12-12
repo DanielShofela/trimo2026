@@ -217,12 +217,19 @@ const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
     setInvBusy(true);
     setInvError(null);
     try {
-      const isSchoolInvite = invTargetType !== 'family_student';
+      const isFamilyInvite = invTargetType === 'family_student' || invTargetType === 'family_parent';
+      const isStudentParentInvite = invTargetType === 'student_parent';
+      const isSchoolInvite = !isFamilyInvite && !isStudentParentInvite;
+
       const selectedSchool = isSchoolInvite
         ? snapshot.schools.find((s) => s.id === invOrgId) || snapshot.schools[0]
         : undefined;
-      const selectedFamily = !isSchoolInvite
+      const selectedFamily = isFamilyInvite
         ? snapshot.families.find((f) => f.id === invOrgId) || snapshot.families[0]
+        : undefined;
+      const autonomousProfiles = snapshot.profiles.filter((p) => p.managementOwnerType === 'student');
+      const selectedStudentProfile = isStudentParentInvite
+        ? autonomousProfiles.find((p) => p.id === invOrgId) || autonomousProfiles[0]
         : undefined;
 
       if (isSchoolInvite && !selectedSchool) {
@@ -232,11 +239,18 @@ const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
             : 'No school available for this invitation.'
         );
       }
-      if (!isSchoolInvite && !selectedFamily) {
+      if (isFamilyInvite && !selectedFamily) {
         throw new Error(
           language === 'fr'
             ? 'Aucune famille disponible pour cette invitation.'
             : 'No family available for this invitation.'
+        );
+      }
+      if (isStudentParentInvite && !selectedStudentProfile) {
+        throw new Error(
+          language === 'fr'
+            ? 'Aucun profil élève autonome disponible pour cette invitation.'
+            : 'No autonomous student profile available for this invitation.'
         );
       }
 
@@ -245,10 +259,24 @@ const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
         inviterName: displayName || user.email || 'Super Admin TRIMO',
         targetType: invTargetType,
         roleToGrant: invRoleToGrant,
+        accessMode:
+          invTargetType === 'family_parent'
+            ? invRoleToGrant === 'parent_reader'
+              ? 'read_only'
+              : 'manage'
+            : invTargetType === 'student_parent'
+              ? 'manage'
+              : undefined,
         schoolId: selectedSchool?.id,
         schoolName: selectedSchool?.name,
         familyId: selectedFamily?.id,
-        profileLabel: invProfileLabel.trim() || undefined,
+        familyName: selectedFamily?.name,
+        profileId: selectedStudentProfile?.id,
+        profileLabel:
+          invProfileLabel.trim() ||
+          (selectedStudentProfile
+            ? `${selectedStudentProfile.firstName} ${selectedStudentProfile.lastName}`
+            : undefined),
         targetEmail: invTargetEmail.trim() || undefined,
         validityHours: globalConfig.invitationValidityHours,
       });
@@ -448,15 +476,20 @@ const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                         setInvTargetType(next);
                         setInvOrgId('');
                         if (next === 'school_staff') setInvRoleToGrant('school_admin');
-                        else if (next === 'school_parent') setInvRoleToGrant('parent_affiliated');
-                        else setInvRoleToGrant('student_affiliated');
+                        else if (next === 'school_parent' || next === 'student_parent') {
+                          setInvRoleToGrant('parent_affiliated');
+                        } else if (next === 'family_parent') {
+                          setInvRoleToGrant('co_parent');
+                        } else setInvRoleToGrant('student_affiliated');
                       }}
                       className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
                     >
                       <option value="school_staff">school_staff</option>
                       <option value="school_parent">school_parent</option>
                       <option value="school_student">school_student</option>
+                      <option value="family_parent">family_parent</option>
                       <option value="family_student">family_student</option>
+                      <option value="student_parent">student_parent</option>
                     </select>
 
                     <select
@@ -470,14 +503,20 @@ const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                           <option value="staff">staff</option>
                           <option value="teacher">teacher</option>
                         </>
-                      ) : invTargetType === 'school_parent' ? (
+                      ) : invTargetType === 'family_parent' ? (
+                        <>
+                          <option value="co_parent">co_parent</option>
+                          <option value="parent_reader">parent_reader</option>
+                          <option value="parent_owner">parent_owner</option>
+                        </>
+                      ) : invTargetType === 'school_parent' || invTargetType === 'student_parent' ? (
                         <option value="parent_affiliated">parent_affiliated</option>
                       ) : (
                         <option value="student_affiliated">student_affiliated</option>
                       )}
                     </select>
 
-                    {invTargetType === 'family_student' ? (
+                    {invTargetType === 'family_student' || invTargetType === 'family_parent' ? (
                       <select
                         value={invOrgId || snapshot.families[0]?.id || ''}
                         onChange={(e) => setInvOrgId(e.target.value)}
@@ -488,6 +527,24 @@ const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                             {f.name}
                           </option>
                         ))}
+                      </select>
+                    ) : invTargetType === 'student_parent' ? (
+                      <select
+                        value={
+                          invOrgId ||
+                          snapshot.profiles.find((p) => p.managementOwnerType === 'student')?.id ||
+                          ''
+                        }
+                        onChange={(e) => setInvOrgId(e.target.value)}
+                        className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                      >
+                        {snapshot.profiles
+                          .filter((p) => p.managementOwnerType === 'student')
+                          .map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.firstName} {p.lastName}
+                            </option>
+                          ))}
                       </select>
                     ) : (
                       <select

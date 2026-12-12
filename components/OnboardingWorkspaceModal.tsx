@@ -138,7 +138,11 @@ const OnboardingWorkspaceModal: React.FC<OnboardingWorkspaceModalProps> = ({
       );
       if (res.targetType === 'school_staff') {
         onCompleted({ space: 'school', schoolId: res.schoolId });
-      } else if (res.targetType === 'school_parent') {
+      } else if (
+        res.targetType === 'school_parent' ||
+        res.targetType === 'family_parent' ||
+        res.targetType === 'student_parent'
+      ) {
         onCompleted({ space: 'family', profileId: res.profileId });
       } else {
         onCompleted({ space: 'student', profileId: res.profileId });
@@ -384,10 +388,35 @@ const OnboardingWorkspaceModal: React.FC<OnboardingWorkspaceModalProps> = ({
                 {t.invitePreviewHeading}
               </p>
               <div className="text-xs text-slate-700 dark:text-slate-300 space-y-1">
-                <p><span className="font-semibold">{t.invitePreviewTypeLabel} :</span> {invitePreview.targetType === 'school_parent' ? t.myParentSpace : invitePreview.targetType === 'school_staff' ? t.mySchoolSpace : t.myStudentSpace}</p>
+                <p>
+                  <span className="font-semibold">{t.invitePreviewTypeLabel} :</span>{' '}
+                  {invitePreview.targetType === 'family_parent'
+                    ? t.inviteTargetFamilyParent
+                    : invitePreview.targetType === 'student_parent'
+                      ? t.inviteTargetStudentParent
+                      : invitePreview.targetType === 'school_parent'
+                        ? t.myParentSpace
+                        : invitePreview.targetType === 'school_staff'
+                          ? t.mySchoolSpace
+                          : t.myStudentSpace}
+                </p>
                 <p><span className="font-semibold">{t.invitePreviewOrgLabel} :</span> {invitePreview.organizationName}</p>
                 <p><span className="font-semibold">{t.invitePreviewProfileLabel} :</span> {invitePreview.profileLabel}</p>
                 <p><span className="font-semibold">{t.invitePreviewInviterLabel} :</span> {invitePreview.inviterName}</p>
+                {(invitePreview.targetType === 'family_parent' || invitePreview.targetType === 'student_parent') && (
+                  <p>
+                    <span className="font-semibold">{t.invitePreviewAccessLabel} :</span>{' '}
+                    {invitePreview.targetType === 'family_parent'
+                      ? invitePreview.roleToGrant === 'parent_owner'
+                        ? t.familyRoleOwner
+                        : invitePreview.roleToGrant === 'parent_reader'
+                          ? t.familyRoleReader
+                          : t.familyRoleCoParent
+                      : invitePreview.accessMode === 'read_only'
+                        ? t.accessModeReadOnlyOption
+                        : t.accessModeManageOption}
+                  </p>
+                )}
               </div>
               <button
                 type="button"

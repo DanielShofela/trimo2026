@@ -20,8 +20,14 @@ import {
   deleteSchoolPeriodTemplate,
   deleteSchoolSubjectTemplate,
   issueInvitation,
+  issueSchoolParentInvitation,
+  removeSchoolMember,
+  revokeSchoolParentLink,
   schoolCreateStudentAndFamily,
+  sendInvitationEmailDispatch,
   subscribeSchoolData,
+  updateSchoolMemberRole,
+  updateSchoolMemberStatus,
 } from '../src/services/trimoService';
 import InvitationDashboardPanel from './InvitationDashboardPanel';
 import {
@@ -37,6 +43,10 @@ import {
   Check,
   ClipboardEdit,
   Shuffle,
+  UserPlus,
+  Link2,
+  Send,
+  ShieldAlert,
 } from 'lucide-react';
 import {
   pickUniqueRandomSubjectColor,
@@ -101,7 +111,13 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
   const [staffRole, setStaffRole] = useState<SchoolRole>('teacher');
   const [staffEmail, setStaffEmail] = useState('');
 
-  const [generatedCodes, setGeneratedCodes] = useState<{ label: string; code: string }[]>([]);
+  const [inviteParentStudentId, setInviteParentStudentId] = useState<string | null>(null);
+  const [extraParentLabel, setExtraParentLabel] = useState('');
+  const [extraParentEmail, setExtraParentEmail] = useState('');
+
+  const [generatedCodes, setGeneratedCodes] = useState<
+    { label: string; code: string; inviteUrl?: string; mailtoUrl?: string; emailSent?: boolean }[]
+  >([]);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -135,16 +151,22 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
     }
   }, [classes, stuClassId]);
 
+  const isFr = language === 'fr';
   const currentMember = members.find((m) => m.uid === user.uid);
   const isSchoolActive = !school || school.status === 'active';
+  const isSchoolAdmin = isSchoolActive && currentMember?.role === 'school_admin';
   const canAdminister =
     isSchoolActive &&
     (currentMember?.role === 'school_admin' || currentMember?.role === 'staff');
 
-  const handleCopy = async (code: string) => {
-    await navigator.clipboard.writeText(code);
-    setCopiedCode(code);
-    setTimeout(() => setCopiedCode(null), 2000);
+  const handleCopy = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedCode(key);
+      setTimeout(() => setCopiedCode(null), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
   };
 
   const handleCreateClass = async (e: React.FormEvent) => {
@@ -298,6 +320,7 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
 
   const handleReissueStudentInvite = async (stu: AcademicProfile) => {
     setBusy(true);
+    setFormError(null);
     try {
       const res = await issueInvitation({
         uid: user.uid,
@@ -311,32 +334,118 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
         validityHours,
       });
       setGeneratedCodes((prev) => [
-        { label: `Élève · ${stu.firstName} ${stu.lastName}`, code: res.code },
+        { label: `Élève · ${stu.firstName} ${stu.lastName}`, code: res.code, inviteUrl: res.inviteUrl },
         ...prev,
       ]);
+    } catch (err: any) {
+      setFormError(err?.message || t.errorGeneric);
     } finally {
       setBusy(false);
     }
   };
 
-  const handleReissueParentInvite = async (stu: AcademicProfile, pLabel: string) => {
+  const handleIssueParentInvite = async (e: React.FormEvent, stu: AcademicProfile) => {
+    e.preventDefault();
     setBusy(true);
+    setFormError(null);
     try {
-      const res = await issueInvitation({
+      const cleanLabel = extraParentLabel.trim() || (isFr ? 'Parent / Tuteur' : 'Parent / Guardian');
+      const res = await issueSchoolParentInvitation({
         uid: user.uid,
-        inviterName: user.displayName || user.email || school?.name || 'Administrateur École',
-        targetType: 'school_parent',
-        roleToGrant: 'parent_affiliated',
         schoolId,
         schoolName: school?.name || 'École',
         profileId: stu.id,
-        profileLabel: `${stu.firstName} ${stu.lastName} (${pLabel})`,
+        studentName: `${stu.firstName} ${stu.lastName}`,
+        parentLabel: cleanLabel,
+        parentEmail: extraParentEmail.trim() || undefined,
+        inviterName: user.displayName || user.email || school?.name || 'Administrateur École',
         validityHours,
       });
+
+      let mailtoUrl: string | undefined;
+      let emailSent = false;
+      if (extraParentEmail.trim()) {
+        const dispatch = await sendInvitationEmailDispatch({
+          inviteId: res.inviteId,
+          recipientEmail: extraParentEmail.trim(),
+          organizationName: school?.name || 'École',
+          code: res.code,
+          inviteUrl: res.inviteUrl,
+        });
+        emailSent = dispatch.emailDeliveryStatus === 'sent';
+        mailtoUrl = emailSent ? undefined : dispatch.mailtoUrl;
+      }
+
       setGeneratedCodes((prev) => [
-        { label: `Parent · ${pLabel}`, code: res.code },
+        {
+          label: `Parent · ${stu.firstName} ${stu.lastName} (${cleanLabel})`,
+          code: res.code,
+          inviteUrl: res.inviteUrl,
+          mailtoUrl,
+          emailSent,
+        },
         ...prev,
       ]);
+      setInviteParentStudentId(null);
+      setExtraParentLabel('');
+      setExtraParentEmail('');
+    } catch (err: any) {
+      setFormError(err?.message || t.errorGeneric);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRevokeParentLink = async (link: FamilySchoolLink) => {
+    setBusy(true);
+    setFormError(null);
+    try {
+      await revokeSchoolParentLink(schoolId, link);
+    } catch (err: any) {
+      setFormError(err?.message || t.errorGeneric);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleChangeTeamMemberRole = async (member: SchoolMember, role: SchoolRole) => {
+    if (!isSchoolAdmin || member.role === role) return;
+    setBusy(true);
+    setFormError(null);
+    try {
+      await updateSchoolMemberRole(schoolId, member.uid, role, member.assignedClassIds || []);
+    } catch (err: any) {
+      setFormError(err?.message || t.errorGeneric);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleTeamMemberStatus = async (member: SchoolMember) => {
+    if (!isSchoolAdmin || member.uid === user.uid) return;
+    setBusy(true);
+    setFormError(null);
+    try {
+      await updateSchoolMemberStatus(
+        schoolId,
+        member.uid,
+        member.status === 'active' ? 'suspended' : 'active'
+      );
+    } catch (err: any) {
+      setFormError(err?.message || t.errorGeneric);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRemoveTeamMember = async (member: SchoolMember) => {
+    if (!isSchoolAdmin || member.uid === user.uid) return;
+    setBusy(true);
+    setFormError(null);
+    try {
+      await removeSchoolMember(schoolId, member.uid);
+    } catch (err: any) {
+      setFormError(err?.message || t.errorGeneric);
     } finally {
       setBusy(false);
     }
@@ -412,23 +521,44 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
             {generatedCodes.slice(0, 6).map((item, idx) => (
               <div
                 key={`${item.code}-${idx}`}
-                className="flex items-center justify-between bg-white dark:bg-slate-800 border border-emerald-200 dark:border-emerald-700 rounded-lg px-3 py-2 text-xs"
+                className="flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-slate-800 border border-emerald-200 dark:border-emerald-700 rounded-lg px-3 py-2 text-xs"
               >
-                <span className="truncate font-medium text-slate-700 dark:text-slate-200 mr-2">
+                <span className="truncate font-medium text-slate-700 dark:text-slate-200">
                   {item.label}
                 </span>
-                <div className="flex items-center gap-2 shrink-0">
-                  <code className="font-mono font-bold text-blue-600 dark:text-blue-400">
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <code className="font-mono font-bold tabular-nums text-blue-600 dark:text-blue-400">
                     {item.code}
                   </code>
                   <button
                     type="button"
-                    onClick={() => handleCopy(item.code)}
+                    onClick={() => void handleCopy(item.code, item.code)}
                     className="p-1 text-slate-500 hover:text-slate-800 dark:hover:text-white"
-                    aria-label="Copier"
+                    aria-label="Copier le code"
+                    title={t.inviteManagement?.copyCodeBtn || 'Copier le code'}
                   >
                     {copiedCode === item.code ? <Check size={14} className="text-green-600" /> : <Copy size={14} />}
                   </button>
+                  {item.inviteUrl && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCopy(`url-${item.code}`, item.inviteUrl!)}
+                      className="p-1 text-slate-500 hover:text-slate-800 dark:hover:text-white"
+                      aria-label="Copier le lien"
+                      title={t.inviteManagement?.copyLinkBtn || 'Copier le lien'}
+                    >
+                      {copiedCode === `url-${item.code}` ? <Check size={14} className="text-green-600" /> : <Link2 size={14} />}
+                    </button>
+                  )}
+                  {item.mailtoUrl && (
+                    <a
+                      href={item.mailtoUrl}
+                      className="p-1 text-blue-600 hover:text-blue-700 dark:text-blue-400"
+                      title={t.inviteManagement?.openMailClientBtn || 'Ouvrir ma messagerie'}
+                    >
+                      <Send size={13} />
+                    </a>
+                  )}
                 </div>
               </div>
             ))}
@@ -529,54 +659,154 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
             ) : (
               <div className="divide-y divide-slate-200 dark:divide-slate-700">
                 {students.map((stu) => {
-                  const link = familyLinks.find((l) => l.profileId === stu.id);
+                  const studentParentLinks = familyLinks.filter(
+                    (l) => l.profileId === stu.id && l.status !== 'revoked'
+                  );
+                  const isInvitingThisStudent = inviteParentStudentId === stu.id;
                   return (
-                    <div
-                      key={stu.id}
-                      className="p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3"
-                    >
-                      <div>
-                        <p className="font-semibold text-slate-900 dark:text-slate-100">
-                          {stu.firstName} {stu.lastName}
-                        </p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">
-                          {stu.className || 'Sans classe'} ·{' '}
-                          {stu.studentAccountUid ? 'Compte élève lié' : 'Compte élève non activé'}
-                          {link ? ` · Parent: ${link.parentLabel} (${link.status})` : ''}
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {canAdminister && !stu.studentAccountUid && (
-                          <button
-                            type="button"
-                            onClick={() => handleReissueStudentInvite(stu)}
-                            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700"
-                          >
-                            Code Élève
-                          </button>
-                        )}
-                        {canAdminister && (
+                    <div key={stu.id} className="p-4 space-y-3">
+                      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+                        <div className="space-y-1">
+                          <p className="font-semibold text-slate-900 dark:text-slate-100">
+                            {stu.firstName} {stu.lastName}
+                          </p>
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            {stu.className || (isFr ? 'Sans classe' : 'No class')} ·{' '}
+                            {stu.studentAccountUid
+                              ? isFr
+                                ? 'Compte élève lié'
+                                : 'Student account linked'
+                              : isFr
+                                ? 'Compte élève non activé'
+                                : 'Student account pending'}
+                            {studentParentLinks.length > 0 &&
+                              ` · ${studentParentLinks.length} ${
+                                studentParentLinks.length > 1
+                                  ? isFr
+                                    ? 'parents associés'
+                                    : 'linked parents'
+                                  : isFr
+                                    ? 'parent associé'
+                                    : 'linked parent'
+                              }`}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {canAdminister && !stu.studentAccountUid && (
+                            <button
+                              type="button"
+                              onClick={() => void handleReissueStudentInvite(stu)}
+                              disabled={busy}
+                              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700"
+                            >
+                              {isFr ? 'Code Élève' : 'Student Code'}
+                            </button>
+                          )}
+                          {canAdminister && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setInviteParentStudentId(isInvitingThisStudent ? null : stu.id);
+                                setExtraParentLabel('');
+                                setExtraParentEmail('');
+                                setFormError(null);
+                              }}
+                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+                                isInvitingThisStudent
+                                  ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300'
+                                  : 'border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700'
+                              }`}
+                            >
+                              <UserPlus size={13} />
+                              {t.inviteParentBtn || (isFr ? 'Inviter un parent' : 'Invite parent')}
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() =>
-                              handleReissueParentInvite(stu, link?.parentLabel || 'Parent')
+                              onOpenStudentProfile(stu, periodTemplates, subjectTemplates)
                             }
-                            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700"
                           >
-                            Code Parent
+                            <ClipboardEdit size={14} />
+                            {t.openStudentGradesBtn}
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onOpenStudentProfile(stu, periodTemplates, subjectTemplates)
-                          }
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700"
-                        >
-                          <ClipboardEdit size={14} />
-                          {t.openStudentGradesBtn}
-                        </button>
+                        </div>
                       </div>
+
+                      {studentParentLinks.length > 0 && (
+                        <div className="pl-2 space-y-1.5 border-t border-slate-100 dark:border-slate-700/70 pt-2">
+                          {studentParentLinks.map((pLink) => (
+                            <div
+                              key={pLink.id}
+                              className="flex flex-wrap items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="flex flex-wrap items-center gap-2 text-slate-600 dark:text-slate-300">
+                                <span className="font-semibold text-slate-800 dark:text-slate-100">
+                                  {pLink.parentLabel}
+                                </span>
+                                <span className="text-slate-400" aria-hidden="true">
+                                  ·
+                                </span>
+                                <span
+                                  className={
+                                    pLink.status === 'active'
+                                      ? 'text-emerald-700 dark:text-emerald-400 font-medium'
+                                      : 'text-amber-700 dark:text-amber-400 font-medium'
+                                  }
+                                >
+                                  {pLink.status === 'active' ? t.statusActive : t.statusPending}
+                                </span>
+                              </div>
+                              {canAdminister && (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handleRevokeParentLink(pLink)}
+                                  className="inline-flex items-center gap-1 text-red-600 dark:text-red-400 hover:underline font-medium disabled:opacity-50"
+                                >
+                                  <Trash2 size={12} />
+                                  {t.revokeBtn}
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {canAdminister && isInvitingThisStudent && (
+                        <form
+                          onSubmit={(e) => void handleIssueParentInvite(e, stu)}
+                          className="pt-2 border-t border-slate-100 dark:border-slate-700/70 flex flex-col sm:flex-row gap-2"
+                        >
+                          <input
+                            type="text"
+                            value={extraParentLabel}
+                            onChange={(e) => setExtraParentLabel(e.target.value)}
+                            placeholder={
+                              t.parentRelationPlaceholder ||
+                              (isFr ? 'Nom / lien (ex: Maman, Papa, Tuteur)' : 'Label (e.g. Mom, Dad)')
+                            }
+                            required
+                            className="flex-1 p-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-xs"
+                          />
+                          <input
+                            type="email"
+                            value={extraParentEmail}
+                            onChange={(e) => setExtraParentEmail(e.target.value)}
+                            placeholder={t.parentEmailOptional}
+                            className="flex-1 p-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-xs"
+                          />
+                          <button
+                            type="submit"
+                            disabled={busy}
+                            className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap disabled:opacity-50"
+                          >
+                            {t.generateInviteBtn ||
+                              (isFr ? 'Générer l’invitation' : 'Generate invite')}
+                          </button>
+                        </form>
+                      )}
                     </div>
                   );
                 })}
@@ -855,13 +1085,97 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
           )}
 
           <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl divide-y divide-slate-200 dark:divide-slate-700">
-            <div className="p-4 font-bold">Membres actifs ({members.length})</div>
-            {members.map((m) => (
-              <div key={m.uid} className="p-4 flex items-center justify-between text-sm">
-                <span>{m.displayName}</span>
-                <span className="font-mono text-xs text-slate-500">{m.role}</span>
-              </div>
-            ))}
+            <div className="p-4 font-bold tabular-nums">
+              {isFr ? `Membres de l'équipe (${members.length})` : `Team members (${members.length})`}
+            </div>
+            {members.map((m) => {
+              const isSelf = m.uid === user.uid;
+              return (
+                <div
+                  key={m.uid}
+                  className="p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-sm"
+                >
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-slate-100">
+                      <span>{m.displayName}</span>
+                      {isSelf && (
+                        <span className="text-xs font-normal text-slate-400">
+                          ({isFr ? 'Vous' : 'You'})
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {m.role === 'school_admin'
+                        ? isFr
+                          ? 'Administrateur'
+                          : 'Admin'
+                        : m.role === 'staff'
+                          ? isFr
+                            ? 'Vie scolaire / Staff'
+                            : 'Staff'
+                          : isFr
+                            ? 'Enseignant'
+                            : 'Teacher'}{' '}
+                      ·{' '}
+                      <span
+                        className={
+                          m.status === 'active'
+                            ? 'text-emerald-700 dark:text-emerald-400 font-medium'
+                            : 'text-amber-700 dark:text-amber-400 font-medium'
+                        }
+                      >
+                        {m.status === 'active'
+                          ? t.statusActive
+                          : isFr
+                            ? 'Suspendu'
+                            : 'Suspended'}
+                      </span>
+                    </p>
+                  </div>
+
+                  {isSchoolAdmin && !isSelf && (
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <select
+                        value={m.role}
+                        disabled={busy}
+                        onChange={(e) =>
+                          void handleChangeTeamMemberRole(m, e.target.value as SchoolRole)
+                        }
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-700 font-medium"
+                      >
+                        <option value="teacher">{isFr ? 'Enseignant' : 'Teacher'}</option>
+                        <option value="staff">{isFr ? 'Vie scolaire / Staff' : 'Staff'}</option>
+                        <option value="school_admin">{isFr ? 'Administrateur' : 'Admin'}</option>
+                      </select>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleToggleTeamMemberStatus(m)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700 text-amber-700 dark:text-amber-300 font-semibold hover:bg-amber-50 dark:hover:bg-amber-900/20 disabled:opacity-50"
+                      >
+                        <ShieldAlert size={12} />
+                        {m.status === 'active'
+                          ? isFr
+                            ? 'Suspendre'
+                            : 'Suspend'
+                          : isFr
+                            ? 'Réactiver'
+                            : 'Reactivate'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleRemoveTeamMember(m)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 font-semibold hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-50"
+                      >
+                        <Trash2 size={12} />
+                        {t.revokeAccessBtn || (isFr ? 'Retirer' : 'Remove')}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
 
           <InvitationDashboardPanel

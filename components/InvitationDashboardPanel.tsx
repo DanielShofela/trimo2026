@@ -107,6 +107,8 @@ const InvitationDashboardPanel: React.FC<InvitationDashboardPanelProps> = ({
         inv.targetEmail,
         inv.profileLabel,
         inv.schoolName,
+        inv.familyName,
+        inv.relationLabel,
         inv.roleToGrant,
         inv.inviterName,
         inv.targetType,
@@ -166,7 +168,10 @@ const InvitationDashboardPanel: React.FC<InvitationDashboardPanelProps> = ({
       const res = await sendInvitationEmailDispatch({
         inviteId: inv.id,
         recipientEmail: recipient.trim(),
-        organizationName: inv.schoolName || (isFr ? 'Espace Famille TRIMO' : 'TRIMO Family Space'),
+        organizationName:
+          inv.schoolName ||
+          inv.familyName ||
+          (isFr ? 'Espace Famille TRIMO' : 'TRIMO Family Space'),
         code: secrets.code,
         inviteUrl: secrets.inviteUrl,
       });
@@ -301,14 +306,18 @@ const InvitationDashboardPanel: React.FC<InvitationDashboardPanelProps> = ({
                     <div className="flex flex-wrap items-center gap-2">
                       {statusBadge(effStatus)}
                       <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
-                        {inv.profileLabel || inv.roleToGrant}
+                        {inv.profileLabel || inv.relationLabel || inv.roleToGrant}
                       </span>
                       <span className="text-xs font-mono text-slate-500">
                         {inv.targetType} · {inv.roleToGrant}
+                        {inv.accessMode ? ` · ${inv.accessMode}` : ''}
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-                      {inv.schoolName && <span>{inv.schoolName}</span>}
+                      {(inv.schoolName || inv.familyName) && (
+                        <span>{inv.schoolName || inv.familyName}</span>
+                      )}
+                      {inv.relationLabel && <span>{inv.relationLabel}</span>}
                       {inv.targetEmail && (
                         <span className="font-mono text-slate-700 dark:text-slate-300">
                           {inv.targetEmail}
@@ -574,15 +583,18 @@ const InvitationDashboardPanel: React.FC<InvitationDashboardPanelProps> = ({
               </div>
               <div>
                 <span className="text-slate-400 block">{isFr ? 'Rôle accordé' : 'Role'}</span>
-                <span className="font-mono">{detailsInvite.roleToGrant}</span>
+                <span className="font-mono">
+                  {detailsInvite.roleToGrant}
+                  {detailsInvite.accessMode ? ` (${detailsInvite.accessMode})` : ''}
+                </span>
               </div>
               <div>
-                <span className="text-slate-400 block">{isFr ? 'Profil' : 'Profile'}</span>
-                <span>{detailsInvite.profileLabel || '—'}</span>
+                <span className="text-slate-400 block">{isFr ? 'Profil / Libellé' : 'Profile / Label'}</span>
+                <span>{detailsInvite.profileLabel || detailsInvite.relationLabel || '—'}</span>
               </div>
               <div>
                 <span className="text-slate-400 block">{isFr ? 'Organisation' : 'Organization'}</span>
-                <span>{detailsInvite.schoolName || detailsInvite.familyId || '—'}</span>
+                <span>{detailsInvite.schoolName || detailsInvite.familyName || detailsInvite.familyId || '—'}</span>
               </div>
               <div>
                 <span className="text-slate-400 block">{isFr ? 'E-mail cible' : 'Target Email'}</span>
