@@ -138,6 +138,8 @@ test('14. Multi-parent Family Co-Management allows co_parent writes while lockin
   assert.match(rulesText, /role in \['parent_owner', 'co_parent'\]/);
   assert.match(rulesText, /isValidClaimTransition\(incoming\(\)\.claimInviteId, 'family_parent'\)/);
   assert.match(rulesText, /primaryParentUid/);
+  assert.match(rulesText, /match \/children\/\{profileId\}[\s\S]*isFamilyMember\(familyId\)[\s\S]*isFamilyManagerAfter\(familyId\)/);
+  assert.ok(blueprint.entities.FamilyChildRef, 'FamilyChildRef schema missing');
   assert.ok(blueprint.entities.FamilyMember.properties.role.enum.includes('parent_reader'));
   assert.ok(blueprint.entities.Invitation.properties.targetType.enum.includes('family_parent'));
 });

@@ -739,6 +739,16 @@ service cloud.firestore {
         && (!('updatedAt' in data) || data.updatedAt == null || data.updatedAt is timestamp);
     }
 
+    function isValidFamilyChildRef(data) {
+      return data.keys().hasAll(['profileId', 'familyId', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['profileId', 'familyId', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.profileId)
+        && isValidId(data.familyId)
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidFamilyStudentLink(data) {
       return data.keys().hasAll(['parentUid', 'profileId', 'accessMode', 'status', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['parentUid', 'profileId', 'familyId', 'schoolId', 'parentLabel', 'accessMode', 'claimInviteId', 'status', 'createdAt', 'updatedAt'])
@@ -2030,6 +2040,40 @@ service cloud.firestore {
             && isFamilyOwner(familyId)
             && memberUid != request.auth.uid
             && memberUid != get(familyPath(familyId)).data.primaryParentUid) ||
+          hasPlatformPermission('manage_users')
+        );
+      }
+
+      match /children/{profileId} {
+        allow get, list: if isValidId(familyId) && (
+          isFamilyMember(familyId) ||
+          hasPlatformPermission('view_users') ||
+          hasPlatformPermission('manage_users')
+        );
+        allow create: if isValidId(familyId) && isValidId(profileId)
+          && isActiveAccount()
+          && isFamilyManagerAfter(familyId)
+          && isValidFamilyChildRef(incoming())
+          && incoming().profileId == profileId
+          && incoming().familyId == familyId
+          && incoming().createdByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(profilePath(profileId))
+          && getAfter(profilePath(profileId)).data.managementOwnerType == 'family'
+          && getAfter(profilePath(profileId)).data.managementOwnerId == familyId;
+        allow update: if isValidId(familyId) && isValidId(profileId)
+          && isActiveAccount()
+          && isFamilyManager(familyId)
+          && isValidFamilyChildRef(incoming())
+          && incoming().profileId == existing().profileId
+          && incoming().familyId == existing().familyId
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt']);
+        allow delete: if isValidId(familyId) && isValidId(profileId) && (
+          (isActiveAccount() && isFamilyManager(familyId)) ||
           hasPlatformPermission('manage_users')
         );
       }

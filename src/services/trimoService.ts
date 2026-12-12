@@ -248,12 +248,44 @@ export function subscribeAccountLinks(
   };
 }
 
+export async function syncFamilyChildrenIndex(
+  uid: string,
+  familyId: string,
+  childProfileIds: string[]
+): Promise<void> {
+  const uniqueIds = Array.from(new Set(childProfileIds.filter(Boolean)));
+  if (!familyId || uniqueIds.length === 0) return;
+  try {
+    const existingSnap = await getDocs(
+      query(collection(db, 'families', familyId, 'children'), limit(60))
+    );
+    const existingIds = new Set(existingSnap.docs.map((d) => d.id));
+    const missing = uniqueIds.filter((id) => !existingIds.has(id));
+    if (missing.length === 0) return;
+
+    const batch = writeBatch(db);
+    missing.forEach((profileId) => {
+      batch.set(doc(db, 'families', familyId, 'children', profileId), {
+        profileId,
+        familyId,
+        createdByUid: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+    await batch.commit();
+  } catch {
+    // Non-fatal best-effort index backfill
+  }
+}
+
 export async function loadAccessibleAcademicProfiles(
   uid: string,
   studentLinks: FamilyStudentLink[],
   familyLinks: AccountFamilyLink[] = []
 ): Promise<AcademicProfile[]> {
   const profileMap = new Map<string, AcademicProfile>();
+  const discoveredFamilyChildIds = new Set<string>();
 
   // 1. Profiles where user is linked studentAccountUid
   try {
@@ -270,10 +302,19 @@ export async function loadAccessibleAcademicProfiles(
     handleFirestoreError(auth, error, OperationType.LIST, 'academicProfiles');
   }
 
-  // 2. Profiles managed by families where the user is an active member
+  // 2. Profiles managed by families where the user is an active member (via safe bound subcollection + fallback)
   if (familyLinks.length > 0) {
     await Promise.all(
       familyLinks.map(async (fl) => {
+        try {
+          const childIdxSnap = await getDocs(
+            query(collection(db, 'families', fl.familyId, 'children'), limit(50))
+          );
+          childIdxSnap.docs.forEach((d) => discoveredFamilyChildIds.add(d.id));
+        } catch {
+          // Non-fatal fallback below
+        }
+
         try {
           const famProfilesQuery = query(
             collection(db, 'academicProfiles'),
@@ -286,14 +327,20 @@ export async function loadAccessibleAcademicProfiles(
             profileMap.set(d.id, { id: d.id, ...(d.data() as Omit<AcademicProfile, 'id'>) });
           });
         } catch {
-          // Fallback silently to direct studentLinks below if family membership was revoked
+          // Fallback silently to families/{familyId}/children + direct studentLinks below
         }
       })
     );
   }
 
-  // 3. Profiles referenced via active familyStudentLinks (autonomous or affiliated parents)
-  const missingIds = studentLinks.map((l) => l.profileId).filter((id) => !profileMap.has(id));
+  // 3. Profiles referenced via active familyStudentLinks or families/{familyId}/children
+  const missingIds = Array.from(
+    new Set([
+      ...studentLinks.map((l) => l.profileId),
+      ...Array.from(discoveredFamilyChildIds),
+    ])
+  ).filter((id) => id && !profileMap.has(id));
+
   await Promise.all(
     missingIds.map(async (profileId) => {
       try {
@@ -413,6 +460,14 @@ export async function createFamilyAndChild(
       classId: null,
       className: null,
       status: 'active',
+      createdByUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(doc(db, 'families', familyId, 'children', profileId), {
+      profileId,
+      familyId,
       createdByUid: uid,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -1995,7 +2050,11 @@ export async function revokeSchoolParentLink(
           updatedAt: serverTimestamp(),
         });
         if (invSnap.data()?.tokenHash) {
-          batch.delete(doc(db, 'inviteTokenIndex', invSnap.data()!.tokenHash));
+          const tokenIdxRef = doc(db, 'inviteTokenIndex', invSnap.data()!.tokenHash);
+          const tokenIdxSnap = await getDoc(tokenIdxRef).catch(() => null);
+          if (tokenIdxSnap?.exists()) {
+            batch.delete(tokenIdxRef);
+          }
         }
       }
     }
@@ -2631,7 +2690,8 @@ export async function claimInvitationByCodeOrToken(
       }
     }
 
-    if (eligibilityContext?.account?.accountStatus === 'pending_validation') {
+    const freshAccountSnap = await getDoc(doc(db, 'accounts', user.uid)).catch(() => null);
+    if (freshAccountSnap?.exists() && freshAccountSnap.data()?.accountStatus === 'pending_validation') {
       const spaceHint =
         invite.targetType === 'school_staff'
           ? 'school'
@@ -2904,63 +2964,85 @@ export async function claimInvitationByCodeOrToken(
 
     // Step B for family_parent: now that membership is active, backfill familyStudentLinks for existing family children
     if (invite.targetType === 'family_parent' && invite.familyId) {
-      const grantedRole: FamilyRole =
-        invite.roleToGrant === 'parent_owner' ||
-        invite.roleToGrant === 'co_parent' ||
-        invite.roleToGrant === 'parent_reader'
-          ? invite.roleToGrant
-          : 'co_parent';
-      const accessMode: AccessMode = grantedRole === 'parent_reader' ? 'read_only' : 'manage';
-      const parentLabel = (invite.relationLabel || user.displayName || user.email || 'Co-parent').slice(0, 120);
+      try {
+        const grantedRole: FamilyRole =
+          invite.roleToGrant === 'parent_owner' ||
+          invite.roleToGrant === 'co_parent' ||
+          invite.roleToGrant === 'parent_reader'
+            ? invite.roleToGrant
+            : 'co_parent';
+        const accessMode: AccessMode = grantedRole === 'parent_reader' ? 'read_only' : 'manage';
+        const parentLabel = (invite.relationLabel || user.displayName || user.email || 'Co-parent').slice(0, 120);
 
-      const childrenSnap = await getDocs(
-        query(
-          collection(db, 'academicProfiles'),
-          where('managementOwnerType', '==', 'family'),
-          where('managementOwnerId', '==', invite.familyId),
-          limit(30)
-        )
-      );
-
-      if (!childrenSnap.empty) {
-        if (!resolvedProfileId) {
-          resolvedProfileId = childrenSnap.docs[0].id;
+        const discoveredChildIds = new Set<string>();
+        try {
+          const idxSnap = await getDocs(
+            query(collection(db, 'families', invite.familyId, 'children'), limit(50))
+          );
+          idxSnap.docs.forEach((d) => discoveredChildIds.add(d.id));
+        } catch {
+          // non-fatal
         }
-        const linkBatch = writeBatch(db);
-        let opsCount = 0;
-        for (const childDoc of childrenSnap.docs) {
-          const linkRef = doc(db, 'familyStudentLinks', `${user.uid}_${childDoc.id}`);
-          const existingSnap = await getDoc(linkRef).catch(() => null);
-          if (!existingSnap?.exists()) {
-            linkBatch.set(linkRef, {
-              parentUid: user.uid,
-              profileId: childDoc.id,
-              familyId: invite.familyId,
-              schoolId: null,
-              parentLabel,
-              accessMode,
-              claimInviteId: inviteId,
-              status: 'active',
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-            opsCount++;
-          } else if (
-            existingSnap.data()?.status === 'revoked' ||
-            existingSnap.data()?.accessMode !== accessMode
-          ) {
-            linkBatch.update(linkRef, {
-              accessMode,
-              claimInviteId: inviteId,
-              status: 'active',
-              updatedAt: serverTimestamp(),
-            });
-            opsCount++;
+
+        if (discoveredChildIds.size === 0) {
+          try {
+            const childrenSnap = await getDocs(
+              query(
+                collection(db, 'academicProfiles'),
+                where('managementOwnerType', '==', 'family'),
+                where('managementOwnerId', '==', invite.familyId),
+                limit(30)
+              )
+            );
+            childrenSnap.docs.forEach((d) => discoveredChildIds.add(d.id));
+          } catch {
+            // Firestore query rules on academicProfiles list are bypassed via families/{familyId}/children
           }
         }
-        if (opsCount > 0) {
-          await linkBatch.commit();
+
+        const childIds = Array.from(discoveredChildIds);
+        if (childIds.length > 0) {
+          if (!resolvedProfileId) {
+            resolvedProfileId = childIds[0];
+          }
+          const linkBatch = writeBatch(db);
+          let opsCount = 0;
+          for (const childId of childIds) {
+            const linkRef = doc(db, 'familyStudentLinks', `${user.uid}_${childId}`);
+            const existingSnap = await getDoc(linkRef).catch(() => null);
+            if (!existingSnap?.exists()) {
+              linkBatch.set(linkRef, {
+                parentUid: user.uid,
+                profileId: childId,
+                familyId: invite.familyId,
+                schoolId: null,
+                parentLabel,
+                accessMode,
+                claimInviteId: inviteId,
+                status: 'active',
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+              opsCount++;
+            } else if (
+              existingSnap.data()?.status === 'revoked' ||
+              existingSnap.data()?.accessMode !== accessMode
+            ) {
+              linkBatch.update(linkRef, {
+                accessMode,
+                claimInviteId: inviteId,
+                status: 'active',
+                updatedAt: serverTimestamp(),
+              });
+              opsCount++;
+            }
+          }
+          if (opsCount > 0) {
+            await linkBatch.commit();
+          }
         }
+      } catch (stepBErr) {
+        console.warn('Non-fatal family child link backfill skipped:', stepBErr);
       }
     }
 

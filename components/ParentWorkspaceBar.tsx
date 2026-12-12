@@ -20,6 +20,7 @@ import {
   sendInvitationEmailDispatch,
   subscribeFamilyInvitations,
   subscribeFamilyMembers,
+  syncFamilyChildrenIndex,
   updateFamilyMemberRole,
   verifyInvitationPreview,
 } from '../src/services/trimoService';
@@ -154,6 +155,13 @@ const ParentWorkspaceBar: React.FC<ParentWorkspaceBarProps> = ({
     [childProfiles, activeFamily?.familyId]
   );
 
+  useEffect(() => {
+    if (!activeFamily?.familyId || !canManageFamily || familyChildProfileIds.length === 0) {
+      return;
+    }
+    void syncFamilyChildrenIndex(user.uid, activeFamily.familyId, familyChildProfileIds);
+  }, [user.uid, activeFamily?.familyId, canManageFamily, familyChildProfileIds]);
+
   const activeStudentLink = useMemo(
     () => studentLinks.find((l) => l.profileId === activeProfile?.id) || null,
     [studentLinks, activeProfile?.id]
@@ -249,6 +257,7 @@ const ParentWorkspaceBar: React.FC<ParentWorkspaceBarProps> = ({
           : isFr
             ? 'Co-parent'
             : 'Co-parent');
+      await syncFamilyChildrenIndex(user.uid, activeFamily.familyId, familyChildProfileIds);
       const res = await issueInvitation({
         uid: user.uid,
         inviterName: user.displayName || user.email || 'Parent',

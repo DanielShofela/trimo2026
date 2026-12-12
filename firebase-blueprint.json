@@ -279,6 +279,19 @@
       },
       "required": ["uid", "displayName", "role", "status", "createdAt"]
     },
+    "FamilyChildRef": {
+      "title": "FamilyChildRef",
+      "description": "Index entry referencing an academic profile managed by a family.",
+      "type": "object",
+      "properties": {
+        "profileId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "familyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["profileId", "familyId", "createdByUid", "createdAt", "updatedAt"]
+    },
     "FamilyStudentLink": {
       "title": "FamilyStudentLink",
       "description": "Explicit link between a parent account and an academic profile.",
@@ -795,6 +808,10 @@
     "/families/{familyId}/members/{uid}": {
       "schema": { "$ref": "#/entities/FamilyMember" },
       "description": "Parents within a family."
+    },
+    "/families/{familyId}/children/{profileId}": {
+      "schema": { "$ref": "#/entities/FamilyChildRef" },
+      "description": "Index of child academic profiles managed by a family."
     },
     "/familyStudentLinks/{linkId}": {
       "schema": { "$ref": "#/entities/FamilyStudentLink" },
