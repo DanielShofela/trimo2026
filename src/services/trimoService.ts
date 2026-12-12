@@ -2682,14 +2682,6 @@ export async function claimInvitationByCodeOrToken(
       updatedAt: serverTimestamp(),
     });
 
-    if (invite.tokenHash) {
-      const tokenIdxRef = doc(db, 'inviteTokenIndex', invite.tokenHash);
-      const tokenIdxSnap = await getDoc(tokenIdxRef).catch(() => null);
-      if (tokenIdxSnap?.exists()) {
-        batch.delete(tokenIdxRef);
-      }
-    }
-
     const freshAccountSnap = await getDoc(doc(db, 'accounts', user.uid)).catch(() => null);
     if (freshAccountSnap?.exists() && freshAccountSnap.data()?.accountStatus === 'pending_validation') {
       const spaceHint =
@@ -2708,6 +2700,8 @@ export async function claimInvitationByCodeOrToken(
     }
 
     let resolvedProfileId = invite.profileId || autonomousProfileToTransfer?.id;
+    let pendingFamilyLinkSync: { familyId: string; familyName: string; role: FamilyRole } | null = null;
+    let pendingSchoolLinkSync: { schoolId: string; schoolName: string; role: SchoolRole } | null = null;
 
     if (invite.targetType === 'school_parent' && invite.schoolId && invite.profileId) {
       const linkId = `${user.uid}_${invite.profileId}`;
@@ -2867,21 +2861,11 @@ export async function claimInvitationByCodeOrToken(
         });
       }
 
-      const accFamRef = doc(db, 'accounts', user.uid, 'familyLinks', invite.familyId);
-      const accFamSnap = await getDoc(accFamRef).catch(() => null);
-      if (accFamSnap?.exists()) {
-        batch.update(accFamRef, {
-          familyName: resolvedFamilyName,
-          role: grantedRole,
-        });
-      } else {
-        batch.set(accFamRef, {
-          familyId: invite.familyId,
-          familyName: resolvedFamilyName,
-          role: grantedRole,
-          createdAt: serverTimestamp(),
-        });
-      }
+      pendingFamilyLinkSync = {
+        familyId: invite.familyId,
+        familyName: resolvedFamilyName,
+        role: grantedRole,
+      };
     } else if (invite.targetType === 'student_parent' && invite.profileId) {
       const accessMode: AccessMode = invite.accessMode === 'read_only' ? 'read_only' : 'manage';
       const parentLabel = (invite.relationLabel || user.displayName || user.email || 'Parent').slice(0, 120);
@@ -2943,24 +2927,66 @@ export async function claimInvitationByCodeOrToken(
         });
       }
 
-      const accSchoolRef = doc(db, 'accounts', user.uid, 'schoolLinks', invite.schoolId);
-      const accSchoolSnap = await getDoc(accSchoolRef).catch(() => null);
-      if (accSchoolSnap?.exists()) {
-        batch.update(accSchoolRef, {
-          schoolName: (invite.schoolName || 'École').slice(0, 160),
-          role,
-        });
-      } else {
-        batch.set(accSchoolRef, {
-          schoolId: invite.schoolId,
-          schoolName: (invite.schoolName || 'École').slice(0, 160),
-          role,
-          createdAt: serverTimestamp(),
-        });
-      }
+      pendingSchoolLinkSync = {
+        schoolId: invite.schoolId,
+        schoolName: (invite.schoolName || 'École').slice(0, 160),
+        role,
+      };
     }
 
     await batch.commit();
+
+    // Best-effort cleanup of single-use token index after atomic claim succeeds
+    if (invite.tokenHash) {
+      await deleteDoc(doc(db, 'inviteTokenIndex', invite.tokenHash)).catch(() => null);
+    }
+
+    // Sync personal account family/school link index after membership is active
+    if (pendingFamilyLinkSync) {
+      const accFamPath = `accounts/${user.uid}/familyLinks/${pendingFamilyLinkSync.familyId}`;
+      try {
+        const accFamRef = doc(db, 'accounts', user.uid, 'familyLinks', pendingFamilyLinkSync.familyId);
+        const accFamSnap = await getDoc(accFamRef).catch(() => null);
+        if (accFamSnap?.exists()) {
+          await updateDoc(accFamRef, {
+            familyName: pendingFamilyLinkSync.familyName,
+            role: pendingFamilyLinkSync.role,
+          });
+        } else {
+          await setDoc(accFamRef, {
+            familyId: pendingFamilyLinkSync.familyId,
+            familyName: pendingFamilyLinkSync.familyName,
+            role: pendingFamilyLinkSync.role,
+            createdAt: serverTimestamp(),
+          });
+        }
+      } catch (linkErr) {
+        handleFirestoreError(auth, linkErr, OperationType.WRITE, accFamPath);
+      }
+    }
+
+    if (pendingSchoolLinkSync) {
+      const accSchPath = `accounts/${user.uid}/schoolLinks/${pendingSchoolLinkSync.schoolId}`;
+      try {
+        const accSchoolRef = doc(db, 'accounts', user.uid, 'schoolLinks', pendingSchoolLinkSync.schoolId);
+        const accSchoolSnap = await getDoc(accSchoolRef).catch(() => null);
+        if (accSchoolSnap?.exists()) {
+          await updateDoc(accSchoolRef, {
+            schoolName: pendingSchoolLinkSync.schoolName,
+            role: pendingSchoolLinkSync.role,
+          });
+        } else {
+          await setDoc(accSchoolRef, {
+            schoolId: pendingSchoolLinkSync.schoolId,
+            schoolName: pendingSchoolLinkSync.schoolName,
+            role: pendingSchoolLinkSync.role,
+            createdAt: serverTimestamp(),
+          });
+        }
+      } catch (linkErr) {
+        handleFirestoreError(auth, linkErr, OperationType.WRITE, accSchPath);
+      }
+    }
 
     // Step B for family_parent: now that membership is active, backfill familyStudentLinks for existing family children
     if (invite.targetType === 'family_parent' && invite.familyId) {

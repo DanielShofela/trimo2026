@@ -347,12 +347,22 @@ service cloud.firestore {
     }
 
     function isValidAnyClaimTransition(inviteId) {
-      return isValidClaimTransition(inviteId, 'school_parent')
-        || isValidClaimTransition(inviteId, 'school_student')
-        || isValidClaimTransition(inviteId, 'family_student')
-        || isValidClaimTransition(inviteId, 'school_staff')
-        || isValidClaimTransition(inviteId, 'family_parent')
-        || isValidClaimTransition(inviteId, 'student_parent');
+      return isValidId(inviteId)
+        && exists(invitePath(inviteId))
+        && get(invitePath(inviteId)).data.status == 'pending'
+        && get(invitePath(inviteId)).data.targetType in ['school_parent', 'school_student', 'family_student', 'school_staff', 'family_parent', 'student_parent']
+        && get(invitePath(inviteId)).data.usedCount == 0
+        && get(invitePath(inviteId)).data.expiresAt > request.time
+        && (!('schoolId' in get(invitePath(inviteId)).data)
+          || get(invitePath(inviteId)).data.schoolId == null
+          || isSchoolActive(get(invitePath(inviteId)).data.schoolId))
+        && (!('targetEmail' in get(invitePath(inviteId)).data)
+          || get(invitePath(inviteId)).data.targetEmail == null
+          || (('email' in request.auth.token)
+            && get(invitePath(inviteId)).data.targetEmail.lower() == request.auth.token.email.lower()))
+        && getAfter(invitePath(inviteId)).data.status == 'claimed'
+        && getAfter(invitePath(inviteId)).data.claimedByUid == request.auth.uid
+        && getAfter(invitePath(inviteId)).data.usedCount == 1;
     }
 
     // =========================================================================
@@ -1385,7 +1395,7 @@ service cloud.firestore {
           && (
             (isOwner(uid)
               && (isActiveAccount() || (isAccountEligibleForInviteClaim() && getAfter(accountPath(uid)).data.accountStatus == 'active'))
-              && existsAfter(schoolMemberPath(schoolId, uid))) ||
+              && (exists(schoolMemberPath(schoolId, uid)) || existsAfter(schoolMemberPath(schoolId, uid)))) ||
             hasPlatformPermission('manage_users') ||
             hasPlatformPermission('manage_schools')
           );
@@ -1397,8 +1407,8 @@ service cloud.firestore {
           && (
             (isOwner(uid)
               && (isActiveAccount() || (isAccountEligibleForInviteClaim() && getAfter(accountPath(uid)).data.accountStatus == 'active'))
-              && existsAfter(schoolMemberPath(schoolId, uid))
-              && getAfter(schoolMemberPath(schoolId, uid)).data.role == incoming().role
+              && ((exists(schoolMemberPath(schoolId, uid)) && get(schoolMemberPath(schoolId, uid)).data.role == incoming().role)
+                || (existsAfter(schoolMemberPath(schoolId, uid)) && getAfter(schoolMemberPath(schoolId, uid)).data.role == incoming().role))
               && incoming().diff(existing()).affectedKeys().hasOnly(['schoolName', 'role'])) ||
             (isSchoolAdmin(schoolId)
               && isActiveAccount()
@@ -1433,8 +1443,8 @@ service cloud.firestore {
           && (
             (isOwner(uid)
               && (isActiveAccount() || (isAccountEligibleForInviteClaim() && getAfter(accountPath(uid)).data.accountStatus == 'active'))
-              && existsAfter(familyMemberPath(familyId, uid))
-              && getAfter(familyMemberPath(familyId, uid)).data.role == incoming().role) ||
+              && ((exists(familyMemberPath(familyId, uid)) && get(familyMemberPath(familyId, uid)).data.role == incoming().role)
+                || (existsAfter(familyMemberPath(familyId, uid)) && getAfter(familyMemberPath(familyId, uid)).data.role == incoming().role))) ||
             hasPlatformPermission('manage_users')
           );
         allow update: if isValidId(uid)
@@ -1445,8 +1455,8 @@ service cloud.firestore {
           && (
             (isOwner(uid)
               && (isActiveAccount() || (isAccountEligibleForInviteClaim() && getAfter(accountPath(uid)).data.accountStatus == 'active'))
-              && existsAfter(familyMemberPath(familyId, uid))
-              && getAfter(familyMemberPath(familyId, uid)).data.role == incoming().role
+              && ((exists(familyMemberPath(familyId, uid)) && get(familyMemberPath(familyId, uid)).data.role == incoming().role)
+                || (existsAfter(familyMemberPath(familyId, uid)) && getAfter(familyMemberPath(familyId, uid)).data.role == incoming().role))
               && incoming().diff(existing()).affectedKeys().hasOnly(['familyName', 'role'])) ||
             (isFamilyOwner(familyId)
               && isActiveAccount()
@@ -2415,6 +2425,10 @@ service cloud.firestore {
         existing().createdByUid == request.auth.uid ||
         ('schoolId' in existing() && existing().schoolId != null && isSchoolAdminOrStaff(existing().schoolId)) ||
         ('familyId' in existing() && existing().familyId != null && isFamilyManager(existing().familyId)) ||
+        (isValidId(existing().inviteId)
+          && exists(invitePath(existing().inviteId))
+          && 'claimedByUid' in get(invitePath(existing().inviteId)).data
+          && get(invitePath(existing().inviteId)).data.claimedByUid == request.auth.uid) ||
         isValidAnyClaimTransition(existing().inviteId) ||
         hasPlatformPermission('manage_users')
       );
