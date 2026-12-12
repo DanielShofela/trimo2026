@@ -2362,7 +2362,11 @@ export async function revokeInvitation(inviteId: string, tokenHash?: string | nu
       updatedAt: serverTimestamp(),
     });
     if (tokenHash) {
-      batch.delete(doc(db, 'inviteTokenIndex', tokenHash));
+      const tokenIdxRef = doc(db, 'inviteTokenIndex', tokenHash);
+      const tokenIdxSnap = await getDoc(tokenIdxRef).catch(() => null);
+      if (tokenIdxSnap?.exists()) {
+        batch.delete(tokenIdxRef);
+      }
     }
     await batch.commit();
   } catch (error) {
@@ -2407,8 +2411,12 @@ export async function regenerateInvitation(
         updatedAt: serverTimestamp(),
       });
     }
-    if (oldInvite.tokenHash) {
-      batch.delete(doc(db, 'inviteTokenIndex', oldInvite.tokenHash));
+    if (oldInvite.tokenHash && oldInvite.status === 'pending') {
+      const oldTokenIdxRef = doc(db, 'inviteTokenIndex', oldInvite.tokenHash);
+      const oldTokenIdxSnap = await getDoc(oldTokenIdxRef).catch(() => null);
+      if (oldTokenIdxSnap?.exists()) {
+        batch.delete(oldTokenIdxRef);
+      }
     }
 
     batch.set(doc(db, 'invitations', newInviteId), {
@@ -2616,7 +2624,11 @@ export async function claimInvitationByCodeOrToken(
     });
 
     if (invite.tokenHash) {
-      batch.delete(doc(db, 'inviteTokenIndex', invite.tokenHash));
+      const tokenIdxRef = doc(db, 'inviteTokenIndex', invite.tokenHash);
+      const tokenIdxSnap = await getDoc(tokenIdxRef).catch(() => null);
+      if (tokenIdxSnap?.exists()) {
+        batch.delete(tokenIdxRef);
+      }
     }
 
     if (eligibilityContext?.account?.accountStatus === 'pending_validation') {
@@ -2685,7 +2697,7 @@ export async function claimInvitationByCodeOrToken(
             updatedAt: serverTimestamp(),
           });
         } else {
-          const fsId = `${invite.schoolId}_${user.uid}_${inviteId}`;
+          const fsId = `${invite.schoolId}_${user.uid}_${inviteId.slice(0, 24)}`;
           batch.set(doc(db, 'familySchoolLinks', fsId), {
             schoolId: invite.schoolId,
             profileId: invite.profileId,
@@ -2775,7 +2787,7 @@ export async function claimInvitationByCodeOrToken(
 
       const memberRef = doc(db, 'families', invite.familyId, 'members', user.uid);
       const memberSnap = await getDoc(memberRef).catch(() => null);
-      if (memberSnap?.exists() && memberSnap.data()?.status === 'revoked') {
+      if (memberSnap?.exists()) {
         batch.update(memberRef, {
           displayName,
           role: grantedRole,
@@ -2815,7 +2827,7 @@ export async function claimInvitationByCodeOrToken(
       const parentLabel = (invite.relationLabel || user.displayName || user.email || 'Parent').slice(0, 120);
       const fslRef = doc(db, 'familyStudentLinks', `${user.uid}_${invite.profileId}`);
       const existingFsl = await getDoc(fslRef).catch(() => null);
-      if (existingFsl?.exists() && existingFsl.data()?.status === 'revoked') {
+      if (existingFsl?.exists()) {
         batch.update(fslRef, {
           accessMode,
           claimInviteId: inviteId,
@@ -2844,22 +2856,48 @@ export async function claimInvitationByCodeOrToken(
         invite.roleToGrant === 'teacher'
           ? invite.roleToGrant
           : 'teacher';
-      batch.set(doc(db, 'schools', invite.schoolId, 'members', user.uid), {
-        uid: user.uid,
-        displayName: user.displayName || user.email || 'Membre École',
-        role,
-        assignedClassIds: [],
-        claimInviteId: inviteId,
-        status: 'active',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      batch.set(doc(db, 'accounts', user.uid, 'schoolLinks', invite.schoolId), {
-        schoolId: invite.schoolId,
-        schoolName: invite.schoolName || 'École',
-        role,
-        createdAt: serverTimestamp(),
-      });
+      const staffDisplayName = (user.displayName || user.email || 'Membre École').slice(0, 120);
+      const schoolMemberRef = doc(db, 'schools', invite.schoolId, 'members', user.uid);
+      const schoolMemberSnap = await getDoc(schoolMemberRef).catch(() => null);
+      if (schoolMemberSnap?.exists()) {
+        batch.update(schoolMemberRef, {
+          displayName: staffDisplayName,
+          role,
+          assignedClassIds: Array.isArray(schoolMemberSnap.data()?.assignedClassIds)
+            ? schoolMemberSnap.data()!.assignedClassIds
+            : [],
+          claimInviteId: inviteId,
+          status: 'active',
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(schoolMemberRef, {
+          uid: user.uid,
+          displayName: staffDisplayName,
+          role,
+          assignedClassIds: [],
+          claimInviteId: inviteId,
+          status: 'active',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const accSchoolRef = doc(db, 'accounts', user.uid, 'schoolLinks', invite.schoolId);
+      const accSchoolSnap = await getDoc(accSchoolRef).catch(() => null);
+      if (accSchoolSnap?.exists()) {
+        batch.update(accSchoolRef, {
+          schoolName: (invite.schoolName || 'École').slice(0, 160),
+          role,
+        });
+      } else {
+        batch.set(accSchoolRef, {
+          schoolId: invite.schoolId,
+          schoolName: (invite.schoolName || 'École').slice(0, 160),
+          role,
+          createdAt: serverTimestamp(),
+        });
+      }
     }
 
     await batch.commit();

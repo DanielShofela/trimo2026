@@ -590,7 +590,7 @@ export const claimInvitation = onCall(async (request) => {
           updatedAt: FieldValue.serverTimestamp(),
         });
       } else {
-        tx.set(db.doc(`familySchoolLinks/${invite.schoolId}_${auth.uid}_${inviteId}`), {
+        tx.set(db.doc(`familySchoolLinks/${invite.schoolId}_${auth.uid}_${inviteId.slice(0, 24)}`), {
           schoolId: invite.schoolId,
           profileId: invite.profileId,
           parentLabel: invite.relationLabel || auth.token.email || 'Parent',
