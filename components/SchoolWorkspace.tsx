@@ -1,10 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   AcademicProfile,
+  DirectAccessGrantResult,
   FamilySchoolLink,
-  Invitation,
   Language,
+  PendingEmailGrant,
+  PendingEmailGrantStatus,
   School,
   SchoolClass,
   SchoolMember,
@@ -19,17 +21,16 @@ import {
   deleteSchoolClass,
   deleteSchoolPeriodTemplate,
   deleteSchoolSubjectTemplate,
-  issueInvitation,
-  issueSchoolParentInvitation,
+  directGrantAccessByEmail,
   removeSchoolMember,
+  revokePendingEmailGrant,
   revokeSchoolParentLink,
   schoolCreateStudentAndFamily,
-  sendInvitationEmailDispatch,
   subscribeSchoolData,
+  subscribeSchoolPendingGrants,
   updateSchoolMemberRole,
   updateSchoolMemberStatus,
 } from '../src/services/trimoService';
-import InvitationDashboardPanel from './InvitationDashboardPanel';
 import {
   AlertTriangle,
   Building2,
@@ -38,14 +39,13 @@ import {
   Users,
   BookOpen,
   Calendar,
-  KeyRound,
-  Copy,
-  Check,
+  CheckCircle2,
+  Clock,
   ClipboardEdit,
+  Mail,
+  Search,
   Shuffle,
   UserPlus,
-  Link2,
-  Send,
   ShieldAlert,
 } from 'lucide-react';
 import {
@@ -72,7 +72,6 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
   user,
   schoolId,
   language = 'fr',
-  validityHours,
   onOpenStudentProfile,
   t,
 }) => {
@@ -84,7 +83,7 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
   const [subjectTemplates, setSubjectTemplates] = useState<SchoolSubjectTemplate[]>([]);
   const [students, setStudents] = useState<AcademicProfile[]>([]);
   const [familyLinks, setFamilyLinks] = useState<FamilySchoolLink[]>([]);
-  const [invitations, setInvitations] = useState<Invitation[]>([]);
+  const [pendingGrants, setPendingGrants] = useState<PendingEmailGrant[]>([]);
 
   // Forms
   const [className, setClassName] = useState('');
@@ -115,15 +114,20 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
   const [extraParentLabel, setExtraParentLabel] = useState('');
   const [extraParentEmail, setExtraParentEmail] = useState('');
 
-  const [generatedCodes, setGeneratedCodes] = useState<
-    { label: string; code: string; inviteUrl?: string; mailtoUrl?: string; emailSent?: boolean }[]
+  const [linkStudentEmailId, setLinkStudentEmailId] = useState<string | null>(null);
+  const [linkStudentEmailValue, setLinkStudentEmailValue] = useState('');
+
+  const [grantFilter, setGrantFilter] = useState<'all' | PendingEmailGrantStatus>('all');
+  const [grantSearch, setGrantSearch] = useState('');
+
+  const [accessOutcomes, setAccessOutcomes] = useState<
+    { label: string; outcome?: DirectAccessGrantResult['outcome']; message: string }[]
   >([]);
-  const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    const unsub = subscribeSchoolData(
+    const unsubSchool = subscribeSchoolData(
       schoolId,
       setSchool,
       setMembers,
@@ -132,9 +136,13 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
       setSubjectTemplates,
       setStudents,
       setFamilyLinks,
-      setInvitations
+      () => {}
     );
-    return unsub;
+    const unsubGrants = subscribeSchoolPendingGrants(schoolId, setPendingGrants);
+    return () => {
+      unsubSchool();
+      unsubGrants();
+    };
   }, [schoolId]);
 
   useEffect(() => {
@@ -159,14 +167,27 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
     isSchoolActive &&
     (currentMember?.role === 'school_admin' || currentMember?.role === 'staff');
 
-  const handleCopy = async (key: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedCode(key);
-      setTimeout(() => setCopiedCode(null), 2000);
-    } catch {
-      // ignore clipboard errors
+  const translateGrantError = (err: any): string => {
+    const code = err?.message;
+    if (code && t.inviteErrors && t.inviteErrors[code]) {
+      return t.inviteErrors[code];
     }
+    return code || t.errorGeneric;
+  };
+
+  const describeOutcome = (res: DirectAccessGrantResult): string => {
+    if (res.outcome === 'added_immediately') {
+      return typeof t.directAccessAddedNow === 'function'
+        ? t.directAccessAddedNow(res.targetEmail)
+        : isFr
+          ? `Accès accordé immédiatement à ${res.targetEmail}.`
+          : `Access granted immediately to ${res.targetEmail}.`;
+    }
+    return typeof t.directAccessPendingLogin === 'function'
+      ? t.directAccessPendingLogin(res.targetEmail)
+      : isFr
+        ? `${res.targetEmail} n'a pas encore de compte TRIMO : son accès s'activera dès sa première connexion.`
+        : `${res.targetEmail} does not have a TRIMO account yet: access activates on first login.`;
   };
 
   const handleCreateClass = async (e: React.FormEvent) => {
@@ -183,7 +204,7 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
       setClassName('');
       setClassLevel('');
     } catch (err: any) {
-      setFormError(err?.message || t.errorGeneric);
+      setFormError(translateGrantError(err));
     } finally {
       setBusy(false);
     }
@@ -208,7 +229,7 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
       setPeriodName('');
       setPeriodGoal('');
     } catch (err: any) {
-      setFormError(err?.message || t.errorGeneric);
+      setFormError(translateGrantError(err));
     } finally {
       setBusy(false);
     }
@@ -243,7 +264,7 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
         pickUniqueRandomSubjectColor([...subjectTemplates.map((s) => s.color), subjectColor])
       );
     } catch (err: any) {
-      setFormError(err?.message || t.errorGeneric);
+      setFormError(translateGrantError(err));
     } finally {
       setBusy(false);
     }
@@ -253,7 +274,7 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
     e.preventDefault();
     const targetClass = classes.find((c) => c.id === stuClassId);
     if (!targetClass) {
-      setFormError('Créez et sélectionnez une classe au préalable.');
+      setFormError(isFr ? 'Créez et sélectionnez une classe au préalable.' : 'Create and select a class first.');
       return;
     }
     setBusy(true);
@@ -272,117 +293,134 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
         periodTemplates,
         subjectTemplates,
       });
-      const newCodes: { label: string; code: string }[] = [
-        { label: `Élève · ${stuFirst} ${stuLast}`, code: res.studentCode },
-      ];
-      if (res.parentCode) {
-        newCodes.push({ label: `Parent · ${parentLabel}`, code: res.parentCode });
+
+      const items: { label: string; outcome?: DirectAccessGrantResult['outcome']; message: string }[] = [];
+      if (res.studentOutcome) {
+        items.push({
+          label: `${isFr ? 'Élève' : 'Student'} · ${stuFirst} ${stuLast}`,
+          outcome: res.studentOutcome.outcome,
+          message: describeOutcome(res.studentOutcome),
+        });
+      } else {
+        items.push({
+          label: `${isFr ? 'Élève' : 'Student'} · ${stuFirst} ${stuLast}`,
+          outcome: 'added_immediately',
+          message: isFr
+            ? 'Profil élève créé. Vous pouvez associer son e-mail à tout moment.'
+            : 'Student profile created. You can link their email anytime.',
+        });
       }
-      setGeneratedCodes((prev) => [...newCodes, ...prev]);
+      if (res.parentOutcome) {
+        items.push({
+          label: `Parent · ${parentLabel || res.parentOutcome.targetEmail}`,
+          outcome: res.parentOutcome.outcome,
+          message: describeOutcome(res.parentOutcome),
+        });
+      }
+
+      setAccessOutcomes((prev) => [...items, ...prev]);
       setStuFirst('');
       setStuLast('');
       setStuEmail('');
       setParentLabel('');
       setParentEmail('');
     } catch (err: any) {
-      setFormError(err?.message || t.errorGeneric);
+      setFormError(translateGrantError(err));
     } finally {
       setBusy(false);
     }
   };
 
-  const handleInviteStaff = async (e: React.FormEvent) => {
+  const handleAddStaffByEmail = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isSchoolAdmin) return;
     setBusy(true);
     setFormError(null);
     try {
-      const res = await issueInvitation({
-        uid: user.uid,
-        inviterName: user.displayName || user.email || school?.name || 'Administrateur École',
+      const res = await directGrantAccessByEmail({
+        actorUid: user.uid,
+        actorName: user.displayName || user.email || school?.name || 'Administrateur École',
+        targetEmail: staffEmail,
         targetType: 'school_staff',
         roleToGrant: staffRole,
         schoolId,
         schoolName: school?.name || 'École',
-        targetEmail: staffEmail || undefined,
-        validityHours,
+        profileLabel: `${school?.name || 'École'} (${staffRole})`,
       });
-      setGeneratedCodes((prev) => [
-        { label: `Équipe (${staffRole})`, code: res.code },
+      setAccessOutcomes((prev) => [
+        {
+          label: `${isFr ? 'Équipe' : 'Team'} (${staffRole})`,
+          outcome: res.outcome,
+          message: describeOutcome(res),
+        },
         ...prev,
       ]);
       setStaffEmail('');
     } catch (err: any) {
-      setFormError(err?.message || t.errorGeneric);
+      setFormError(translateGrantError(err));
     } finally {
       setBusy(false);
     }
   };
 
-  const handleReissueStudentInvite = async (stu: AcademicProfile) => {
+  const handleLinkStudentByEmail = async (e: React.FormEvent, stu: AcademicProfile) => {
+    e.preventDefault();
     setBusy(true);
     setFormError(null);
     try {
-      const res = await issueInvitation({
-        uid: user.uid,
-        inviterName: user.displayName || user.email || school?.name || 'Administrateur École',
+      const res = await directGrantAccessByEmail({
+        actorUid: user.uid,
+        actorName: user.displayName || user.email || school?.name || 'Administrateur École',
+        targetEmail: linkStudentEmailValue,
         targetType: 'school_student',
         roleToGrant: 'student_affiliated',
         schoolId,
         schoolName: school?.name || 'École',
         profileId: stu.id,
         profileLabel: `${stu.firstName} ${stu.lastName}`,
-        validityHours,
       });
-      setGeneratedCodes((prev) => [
-        { label: `Élève · ${stu.firstName} ${stu.lastName}`, code: res.code, inviteUrl: res.inviteUrl },
+      setAccessOutcomes((prev) => [
+        {
+          label: `${isFr ? 'Élève' : 'Student'} · ${stu.firstName} ${stu.lastName}`,
+          outcome: res.outcome,
+          message: describeOutcome(res),
+        },
         ...prev,
       ]);
+      setLinkStudentEmailId(null);
+      setLinkStudentEmailValue('');
     } catch (err: any) {
-      setFormError(err?.message || t.errorGeneric);
+      setFormError(translateGrantError(err));
     } finally {
       setBusy(false);
     }
   };
 
-  const handleIssueParentInvite = async (e: React.FormEvent, stu: AcademicProfile) => {
+  const handleAddSchoolParentByEmail = async (e: React.FormEvent, stu: AcademicProfile) => {
     e.preventDefault();
     setBusy(true);
     setFormError(null);
     try {
       const cleanLabel = extraParentLabel.trim() || (isFr ? 'Parent / Tuteur' : 'Parent / Guardian');
-      const res = await issueSchoolParentInvitation({
-        uid: user.uid,
+      const res = await directGrantAccessByEmail({
+        actorUid: user.uid,
+        actorName: user.displayName || user.email || school?.name || 'Administrateur École',
+        targetEmail: extraParentEmail,
+        targetType: 'school_parent',
+        roleToGrant: 'parent_affiliated',
+        accessMode: 'read_only',
+        relationLabel: cleanLabel,
         schoolId,
         schoolName: school?.name || 'École',
         profileId: stu.id,
-        studentName: `${stu.firstName} ${stu.lastName}`,
-        parentLabel: cleanLabel,
-        parentEmail: extraParentEmail.trim() || undefined,
-        inviterName: user.displayName || user.email || school?.name || 'Administrateur École',
-        validityHours,
+        profileLabel: `${stu.firstName} ${stu.lastName} (${cleanLabel})`,
       });
 
-      let mailtoUrl: string | undefined;
-      let emailSent = false;
-      if (extraParentEmail.trim()) {
-        const dispatch = await sendInvitationEmailDispatch({
-          inviteId: res.inviteId,
-          recipientEmail: extraParentEmail.trim(),
-          organizationName: school?.name || 'École',
-          code: res.code,
-          inviteUrl: res.inviteUrl,
-        });
-        emailSent = dispatch.emailDeliveryStatus === 'sent';
-        mailtoUrl = emailSent ? undefined : dispatch.mailtoUrl;
-      }
-
-      setGeneratedCodes((prev) => [
+      setAccessOutcomes((prev) => [
         {
           label: `Parent · ${stu.firstName} ${stu.lastName} (${cleanLabel})`,
-          code: res.code,
-          inviteUrl: res.inviteUrl,
-          mailtoUrl,
-          emailSent,
+          outcome: res.outcome,
+          message: describeOutcome(res),
         },
         ...prev,
       ]);
@@ -390,7 +428,7 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
       setExtraParentLabel('');
       setExtraParentEmail('');
     } catch (err: any) {
-      setFormError(err?.message || t.errorGeneric);
+      setFormError(translateGrantError(err));
     } finally {
       setBusy(false);
     }
@@ -402,11 +440,36 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
     try {
       await revokeSchoolParentLink(schoolId, link);
     } catch (err: any) {
-      setFormError(err?.message || t.errorGeneric);
+      setFormError(translateGrantError(err));
     } finally {
       setBusy(false);
     }
   };
+
+  const handleRevokePendingGrant = async (grant: PendingEmailGrant) => {
+    setBusy(true);
+    setFormError(null);
+    try {
+      await revokePendingEmailGrant(grant.id, schoolId);
+    } catch (err: any) {
+      setFormError(translateGrantError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const filteredGrants = useMemo(() => {
+    const q = grantSearch.trim().toLowerCase();
+    return pendingGrants.filter((g) => {
+      if (grantFilter !== 'all' && g.status !== grantFilter) return false;
+      if (!q) return true;
+      return (
+        g.targetEmail.toLowerCase().includes(q) ||
+        (g.profileLabel || '').toLowerCase().includes(q) ||
+        (g.relationLabel || '').toLowerCase().includes(q)
+      );
+    });
+  }, [pendingGrants, grantFilter, grantSearch]);
 
   const handleChangeTeamMemberRole = async (member: SchoolMember, role: SchoolRole) => {
     if (!isSchoolAdmin || member.role === role) return;
@@ -511,55 +574,39 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
         </div>
       )}
 
-      {generatedCodes.length > 0 && (
+      {accessOutcomes.length > 0 && (
         <div className="bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 rounded-xl p-4 space-y-2">
-          <p className="text-sm font-semibold text-emerald-800 dark:text-emerald-200 flex items-center gap-2">
-            <KeyRound size={16} />
-            {t.generatedCodeNotice}
-          </p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {generatedCodes.slice(0, 6).map((item, idx) => (
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-sm font-semibold text-emerald-800 dark:text-emerald-200 flex items-center gap-2">
+              <CheckCircle2 size={16} />
+              {t.generatedCodeNotice}
+            </p>
+            <button
+              type="button"
+              onClick={() => setAccessOutcomes([])}
+              className="text-xs font-medium text-emerald-700 dark:text-emerald-300 hover:underline"
+            >
+              {t.closeBtn}
+            </button>
+          </div>
+          <div className="space-y-2">
+            {accessOutcomes.slice(0, 6).map((item, idx) => (
               <div
-                key={`${item.code}-${idx}`}
-                className="flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-slate-800 border border-emerald-200 dark:border-emerald-700 rounded-lg px-3 py-2 text-xs"
+                key={`${item.label}-${idx}`}
+                className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 bg-white dark:bg-slate-800 border border-emerald-200 dark:border-emerald-700 rounded-lg px-3 py-2 text-xs"
               >
-                <span className="truncate font-medium text-slate-700 dark:text-slate-200">
+                <span className="font-semibold text-slate-800 dark:text-slate-100">
                   {item.label}
                 </span>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <code className="font-mono font-bold tabular-nums text-blue-600 dark:text-blue-400">
-                    {item.code}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopy(item.code, item.code)}
-                    className="p-1 text-slate-500 hover:text-slate-800 dark:hover:text-white"
-                    aria-label="Copier le code"
-                    title={t.inviteManagement?.copyCodeBtn || 'Copier le code'}
-                  >
-                    {copiedCode === item.code ? <Check size={14} className="text-green-600" /> : <Copy size={14} />}
-                  </button>
-                  {item.inviteUrl && (
-                    <button
-                      type="button"
-                      onClick={() => void handleCopy(`url-${item.code}`, item.inviteUrl!)}
-                      className="p-1 text-slate-500 hover:text-slate-800 dark:hover:text-white"
-                      aria-label="Copier le lien"
-                      title={t.inviteManagement?.copyLinkBtn || 'Copier le lien'}
-                    >
-                      {copiedCode === `url-${item.code}` ? <Check size={14} className="text-green-600" /> : <Link2 size={14} />}
-                    </button>
-                  )}
-                  {item.mailtoUrl && (
-                    <a
-                      href={item.mailtoUrl}
-                      className="p-1 text-blue-600 hover:text-blue-700 dark:text-blue-400"
-                      title={t.inviteManagement?.openMailClientBtn || 'Ouvrir ma messagerie'}
-                    >
-                      <Send size={13} />
-                    </a>
-                  )}
-                </div>
+                <span
+                  className={
+                    item.outcome === 'pending_first_login'
+                      ? 'text-amber-700 dark:text-amber-300 font-medium'
+                      : 'text-emerald-700 dark:text-emerald-300 font-medium'
+                  }
+                >
+                  {item.message}
+                </span>
               </div>
             ))}
           </div>
@@ -695,11 +742,21 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
                           {canAdminister && !stu.studentAccountUid && (
                             <button
                               type="button"
-                              onClick={() => void handleReissueStudentInvite(stu)}
+                              onClick={() => {
+                                setLinkStudentEmailId(linkStudentEmailId === stu.id ? null : stu.id);
+                                setLinkStudentEmailValue('');
+                                setInviteParentStudentId(null);
+                                setFormError(null);
+                              }}
                               disabled={busy}
-                              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700"
+                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+                                linkStudentEmailId === stu.id
+                                  ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300'
+                                  : 'border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700'
+                              }`}
                             >
-                              {isFr ? 'Code Élève' : 'Student Code'}
+                              <Mail size={13} />
+                              {isFr ? 'Associer élève' : 'Link student'}
                             </button>
                           )}
                           {canAdminister && (
@@ -707,6 +764,7 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
                               type="button"
                               onClick={() => {
                                 setInviteParentStudentId(isInvitingThisStudent ? null : stu.id);
+                                setLinkStudentEmailId(null);
                                 setExtraParentLabel('');
                                 setExtraParentEmail('');
                                 setFormError(null);
@@ -718,7 +776,7 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
                               }`}
                             >
                               <UserPlus size={13} />
-                              {t.inviteParentBtn || (isFr ? 'Inviter un parent' : 'Invite parent')}
+                              {t.inviteParentBtn || (isFr ? 'Ajouter un parent' : 'Add parent')}
                             </button>
                           )}
                           <button
@@ -774,11 +832,42 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
                         </div>
                       )}
 
-                      {canAdminister && isInvitingThisStudent && (
+                      {canAdminister && linkStudentEmailId === stu.id && (
                         <form
-                          onSubmit={(e) => void handleIssueParentInvite(e, stu)}
+                          onSubmit={(e) => void handleLinkStudentByEmail(e, stu)}
                           className="pt-2 border-t border-slate-100 dark:border-slate-700/70 flex flex-col sm:flex-row gap-2"
                         >
+                          <input
+                            type="email"
+                            value={linkStudentEmailValue}
+                            onChange={(e) => setLinkStudentEmailValue(e.target.value)}
+                            placeholder={t.requiredEmailPlaceholder || (isFr ? 'E-mail de l’élève (obligatoire)' : 'Student email (required)')}
+                            required
+                            className="flex-1 p-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-xs"
+                          />
+                          <button
+                            type="submit"
+                            disabled={busy}
+                            className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap disabled:opacity-50"
+                          >
+                            {t.generateInviteBtn || (isFr ? 'Ajouter directement' : 'Add directly')}
+                          </button>
+                        </form>
+                      )}
+
+                      {canAdminister && isInvitingThisStudent && (
+                        <form
+                          onSubmit={(e) => void handleAddSchoolParentByEmail(e, stu)}
+                          className="pt-2 border-t border-slate-100 dark:border-slate-700/70 flex flex-col sm:flex-row gap-2"
+                        >
+                          <input
+                            type="email"
+                            value={extraParentEmail}
+                            onChange={(e) => setExtraParentEmail(e.target.value)}
+                            placeholder={t.optionalEmailPlaceholder || (isFr ? 'E-mail du parent (obligatoire)' : 'Parent email (required)')}
+                            required
+                            className="flex-1 p-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-xs"
+                          />
                           <input
                             type="text"
                             value={extraParentLabel}
@@ -790,20 +879,13 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
                             required
                             className="flex-1 p-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-xs"
                           />
-                          <input
-                            type="email"
-                            value={extraParentEmail}
-                            onChange={(e) => setExtraParentEmail(e.target.value)}
-                            placeholder={t.parentEmailOptional}
-                            className="flex-1 p-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-xs"
-                          />
                           <button
                             type="submit"
                             disabled={busy}
                             className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap disabled:opacity-50"
                           >
                             {t.generateInviteBtn ||
-                              (isFr ? 'Générer l’invitation' : 'Generate invite')}
+                              (isFr ? 'Ajouter directement' : 'Add directly')}
                           </button>
                         </form>
                       )}
@@ -1053,9 +1135,9 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
 
       {subTab === 'team' && (
         <div className="space-y-6">
-          {canAdminister && (
+          {isSchoolAdmin && (
             <form
-              onSubmit={handleInviteStaff}
+              onSubmit={handleAddStaffByEmail}
               className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5 flex flex-col sm:flex-row gap-3"
             >
               <select
@@ -1063,21 +1145,22 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
                 onChange={(e) => setStaffRole(e.target.value as SchoolRole)}
                 className="p-2.5 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-sm"
               >
-                <option value="teacher">Enseignant</option>
-                <option value="staff">Vie scolaire / Staff</option>
-                <option value="school_admin">Administrateur</option>
+                <option value="teacher">{isFr ? 'Enseignant' : 'Teacher'}</option>
+                <option value="staff">{isFr ? 'Vie scolaire / Staff' : 'Staff'}</option>
+                <option value="school_admin">{isFr ? 'Administrateur' : 'Admin'}</option>
               </select>
               <input
                 type="email"
-                placeholder="Email (optionnel)"
+                placeholder={t.requiredEmailPlaceholder || (isFr ? 'Adresse e-mail (obligatoire)' : 'Email address (required)')}
                 value={staffEmail}
                 onChange={(e) => setStaffEmail(e.target.value)}
+                required
                 className="flex-1 p-2.5 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-sm"
               />
               <button
                 type="submit"
                 disabled={busy}
-                className="px-4 py-2.5 rounded-lg bg-blue-600 text-white text-sm font-semibold whitespace-nowrap"
+                className="px-4 py-2.5 rounded-lg bg-blue-600 text-white text-sm font-semibold whitespace-nowrap hover:bg-blue-700 disabled:opacity-50"
               >
                 {t.inviteStaffBtn}
               </button>
@@ -1178,15 +1261,115 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
             })}
           </div>
 
-          <InvitationDashboardPanel
-            invitations={invitations}
-            actorUid={user.uid}
-            inviterName={user.displayName || user.email || school?.name || 'Administrateur École'}
-            language={language}
-            canManage={canAdminister}
-            validityHours={validityHours}
-            t={t}
-          />
+          <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-slate-100">
+                <Clock size={18} className="text-indigo-600 dark:text-indigo-400" />
+                <span>{t.inviteManagement?.title || (isFr ? 'Accès en attente de première connexion' : 'Pending first-login access')}</span>
+                <span className="text-xs font-medium text-slate-500 tabular-nums">({pendingGrants.length})</span>
+              </div>
+              <div className="relative w-full sm:w-64">
+                <Search size={14} className="absolute left-3 top-2.5 text-slate-400" />
+                <input
+                  type="text"
+                  value={grantSearch}
+                  onChange={(e) => setGrantSearch(e.target.value)}
+                  placeholder={t.inviteManagement?.searchPlaceholder || (isFr ? 'Rechercher par e-mail...' : 'Search by email...')}
+                  className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-700 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5 text-xs">
+              {(['all', 'pending', 'activated', 'revoked'] as const).map((statusKey) => (
+                <button
+                  key={statusKey}
+                  type="button"
+                  onClick={() => setGrantFilter(statusKey)}
+                  className={`px-3 py-1 rounded-lg border font-semibold transition-colors ${
+                    grantFilter === statusKey
+                      ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700/60'
+                  }`}
+                >
+                  {statusKey === 'all'
+                    ? t.inviteManagement?.filterAll || (isFr ? 'Tous' : 'All')
+                    : statusKey === 'pending'
+                      ? t.inviteManagement?.filterPending || (isFr ? 'En attente' : 'Pending')
+                      : statusKey === 'activated'
+                        ? t.inviteManagement?.filterClaimed || (isFr ? 'Activés' : 'Activated')
+                        : t.inviteManagement?.filterRevoked || (isFr ? 'Révoqués' : 'Revoked')}
+                </button>
+              ))}
+            </div>
+
+            {filteredGrants.length === 0 ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400 py-4 text-center">
+                {t.inviteManagement?.noInvitationsMatch || (isFr ? 'Aucun accès en attente.' : 'No pending access entries.')}
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-700/70 rounded-lg border border-slate-200 dark:border-slate-700">
+                {filteredGrants.map((grant) => (
+                  <div
+                    key={grant.id}
+                    className="p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs"
+                  >
+                    <div className="space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                          {grant.targetEmail}
+                        </span>
+                        <span className="text-slate-400">·</span>
+                        <span className="font-medium text-slate-700 dark:text-slate-300">
+                          {grant.profileLabel || grant.roleToGrant}
+                        </span>
+                      </div>
+                      <p className="text-slate-500 dark:text-slate-400">
+                        {grant.targetType === 'school_staff'
+                          ? isFr
+                            ? 'Équipe établissement'
+                            : 'School team'
+                          : grant.targetType === 'school_parent'
+                            ? isFr
+                              ? 'Parent affilié'
+                              : 'Affiliated parent'
+                            : isFr
+                              ? 'Compte élève'
+                              : 'Student account'}{' '}
+                        ·{' '}
+                        <span
+                          className={
+                            grant.status === 'activated'
+                              ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                              : grant.status === 'revoked'
+                                ? 'text-rose-600 dark:text-rose-400 font-semibold'
+                                : 'text-amber-600 dark:text-amber-400 font-semibold'
+                          }
+                        >
+                          {grant.status === 'activated'
+                            ? t.statusClaimed
+                            : grant.status === 'revoked'
+                              ? t.statusRevoked
+                              : t.statusPending}
+                        </span>
+                      </p>
+                    </div>
+                    {canAdminister && grant.status === 'pending' && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleRevokePendingGrant(grant)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 font-semibold hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-50 self-start sm:self-auto"
+                      >
+                        <Trash2 size={12} />
+                        {t.revokeBtn}
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

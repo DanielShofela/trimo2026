@@ -71,6 +71,7 @@
         "classId": { "type": "string", "maxLength": 128 },
         "className": { "type": "string", "maxLength": 100 },
         "claimInviteId": { "type": "string", "maxLength": 128 },
+        "pendingGrantId": { "type": "string", "maxLength": 128 },
         "pedagogicalMode": { "type": "string", "enum": ["school_classic", "university_lmd", "mixed"] },
         "status": { "type": "string", "enum": ["active", "archived"] },
         "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -203,6 +204,7 @@
         "role": { "type": "string", "enum": ["school_admin", "staff", "teacher"] },
         "assignedClassIds": { "type": "array" },
         "claimInviteId": { "type": "string", "maxLength": 128 },
+        "pendingGrantId": { "type": "string", "maxLength": 128 },
         "status": { "type": "string", "enum": ["active", "suspended"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -273,6 +275,7 @@
         "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "role": { "type": "string", "enum": ["parent_owner", "co_parent", "parent_reader"] },
         "claimInviteId": { "type": "string", "maxLength": 128 },
+        "pendingGrantId": { "type": "string", "maxLength": 128 },
         "status": { "type": "string", "enum": ["active", "revoked"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -304,6 +307,7 @@
         "parentLabel": { "type": "string", "maxLength": 120 },
         "accessMode": { "type": "string", "enum": ["manage", "read_only"] },
         "claimInviteId": { "type": "string", "maxLength": 128 },
+        "pendingGrantId": { "type": "string", "maxLength": 128 },
         "status": { "type": "string", "enum": ["active", "revoked"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -320,12 +324,54 @@
         "parentLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
         "parentUid": { "type": "string", "maxLength": 128 },
         "claimInviteId": { "type": "string", "maxLength": 128 },
+        "pendingGrantId": { "type": "string", "maxLength": 128 },
         "status": { "type": "string", "enum": ["pending", "active", "revoked"] },
         "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["schoolId", "profileId", "parentLabel", "status", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "AccountDirectoryEntry": {
+      "title": "AccountDirectoryEntry",
+      "description": "Hashed email lookup index mapping verified email SHA-256 to UID and display name without exposing plaintext PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "emailHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "accountStatus": { "type": "string", "enum": ["active", "suspended", "pending_validation", "rejected"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "emailHash", "accountStatus", "updatedAt"]
+    },
+    "PendingEmailGrant": {
+      "title": "PendingEmailGrant",
+      "description": "Zero-code deferred access grant auto-activated when the invited email signs into TRIMO.",
+      "type": "object",
+      "properties": {
+        "targetType": { "type": "string", "enum": ["school_parent", "school_student", "family_student", "school_staff", "family_parent", "student_parent"] },
+        "targetEmail": { "type": "string", "minLength": 3, "maxLength": 254 },
+        "emailHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "schoolId": { "type": "string", "maxLength": 128 },
+        "schoolName": { "type": "string", "maxLength": 160 },
+        "familyId": { "type": "string", "maxLength": 128 },
+        "familyName": { "type": "string", "maxLength": 160 },
+        "profileId": { "type": "string", "maxLength": 128 },
+        "profileLabel": { "type": "string", "maxLength": 160 },
+        "roleToGrant": { "type": "string", "enum": ["school_admin", "staff", "teacher", "parent_affiliated", "student_affiliated", "parent_owner", "co_parent", "parent_reader"] },
+        "accessMode": { "type": "string", "enum": ["manage", "read_only"] },
+        "relationLabel": { "type": "string", "maxLength": 120 },
+        "inviterName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["pending", "activated", "revoked"] },
+        "activatedByUid": { "type": "string", "maxLength": 128 },
+        "activatedAt": { "type": "string", "format": "date-time" },
+        "revokedAt": { "type": "string", "format": "date-time" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetType", "targetEmail", "emailHash", "roleToGrant", "status", "createdByUid", "createdAt", "updatedAt"]
     },
     "Invitation": {
       "title": "Invitation",
@@ -820,6 +866,14 @@
     "/familySchoolLinks/{linkId}": {
       "schema": { "$ref": "#/entities/FamilySchoolLink" },
       "description": "Explicit family-to-school links per student profile."
+    },
+    "/accountDirectory/{emailHash}": {
+      "schema": { "$ref": "#/entities/AccountDirectoryEntry" },
+      "description": "Non-listable SHA-256 email directory for direct member addition."
+    },
+    "/pendingEmailGrants/{grantId}": {
+      "schema": { "$ref": "#/entities/PendingEmailGrant" },
+      "description": "Zero-code deferred access grants activated automatically on verified email login."
     },
     "/invitations/{inviteId}": {
       "schema": { "$ref": "#/entities/Invitation" },

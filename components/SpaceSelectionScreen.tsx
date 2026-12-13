@@ -1,12 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   AcademicProfile,
   AccountFamilyLink,
   AccountProfile,
   AccountSchoolLink,
-  InvitationPreview,
-  InvitationTargetType,
   Language,
   PlatformGlobalConfig,
   PlatformNotification,
@@ -14,10 +12,6 @@ import {
   WorkspaceSpace,
 } from '../types';
 import { ResolvedOperatorPrivilege } from '../src/services/superAdminService';
-import {
-  claimInvitationByCodeOrToken,
-  verifyInvitationPreview,
-} from '../src/services/trimoService';
 import { canAccountClaimInvitation } from '../src/domain/securityHelpers';
 import Logo from './Logo';
 import OnboardingWorkspaceModal from './OnboardingWorkspaceModal';
@@ -27,15 +21,15 @@ import {
   Building2,
   CheckCircle2,
   GraduationCap,
-  KeyRound,
   LifeBuoy,
   LogOut,
+  MailCheck,
   Moon,
   Plus,
+  RefreshCw,
   ShieldAlert,
   ShieldCheck,
   Sun,
-  Ticket,
   Users,
   X,
 } from 'lucide-react';
@@ -51,7 +45,6 @@ interface SpaceSelectionScreenProps {
   platformPrivilege: ResolvedOperatorPrivilege | null;
   notifications: PlatformNotification[];
   globalConfig: PlatformGlobalConfig;
-  pendingInviteToken: string | null;
   language: Language;
   theme: Theme;
   onToggleLanguage: () => void;
@@ -62,17 +55,11 @@ interface SpaceSelectionScreenProps {
     profileId?: string;
     schoolId?: string;
   }) => Promise<void> | void;
+  onRefreshAccess: () => Promise<number>;
   onOpenSuperAdmin: () => void;
   onOpenSupport: () => void;
   onMarkNotificationRead: (id: string) => void;
   onSignOut: () => void;
-  onClearPendingToken: () => void;
-  onInvitationClaimed: (res: {
-    targetType: InvitationTargetType;
-    profileId?: string;
-    schoolId?: string;
-    familyId?: string;
-  }) => Promise<void>;
   t: any;
 }
 
@@ -86,37 +73,25 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
   autonomousStudentProfile,
   platformPrivilege,
   notifications,
-  pendingInviteToken,
   language,
   theme,
   onToggleLanguage,
   onToggleTheme,
   onSelectSpace,
   onWorkspaceCreated,
+  onRefreshAccess,
   onOpenSuperAdmin,
   onOpenSupport,
   onMarkNotificationRead,
   onSignOut,
-  onClearPendingToken,
-  onInvitationClaimed,
   t,
 }) => {
-  const [inviteCode, setInviteCode] = useState('');
-  const [activeToken, setActiveToken] = useState<string | null>(pendingInviteToken);
-  const [verifying, setVerifying] = useState(false);
-  const [claiming, setClaiming] = useState(false);
-  const [preview, setPreview] = useState<InvitationPreview | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshFeedback, setRefreshFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [createModalChoice, setCreateModalChoice] = useState<
     'menu' | 'student' | 'family' | 'school' | null
   >(null);
-  const [claimedResult, setClaimedResult] = useState<{
-    targetType: InvitationTargetType;
-    profileId?: string;
-    schoolId?: string;
-    familyId?: string;
-    organizationName: string;
-  } | null>(null);
   const [showNotifs, setShowNotifs] = useState(false);
 
   const eligibility = canAccountClaimInvitation({
@@ -131,118 +106,27 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
     return codeOrMsg;
   };
 
-  // Auto-verify direct invitation link token after authentication
-  useEffect(() => {
-    if (!pendingInviteToken) return;
-    setActiveToken(pendingInviteToken);
-    let cancelled = false;
-    setVerifying(true);
+  const handleRefreshAccess = async () => {
+    setRefreshing(true);
     setErrorMsg(null);
-    setPreview(null);
-    verifyInvitationPreview(
-      user,
-      { token: pendingInviteToken },
-      { account }
-    )
-      .then((res) => {
-        if (!cancelled) setPreview(res);
-      })
-      .catch((err: any) => {
-        if (!cancelled) setErrorMsg(translateInviteError(err?.message));
-      })
-      .finally(() => {
-        if (!cancelled) setVerifying(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [pendingInviteToken, user.uid, account?.accountStatus]);
-
-  const handleVerifyCode = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = inviteCode.trim();
-    if (!trimmed) return;
-    setActiveToken(null);
-    setVerifying(true);
-    setErrorMsg(null);
-    setPreview(null);
-    setClaimedResult(null);
+    setRefreshFeedback(null);
     try {
-      const res = await verifyInvitationPreview(
-        user,
-        { code: trimmed },
-        { account }
+      const count = await onRefreshAccess();
+      setRefreshFeedback(
+        count > 0
+          ? typeof t.refreshAccessFoundNotice === 'function'
+            ? t.refreshAccessFoundNotice(count)
+            : `${count} espace(s) activé(s).`
+          : t.refreshAccessNoneNotice ||
+              (language === 'fr'
+                ? 'Aucun nouvel accès en attente pour cette adresse e-mail.'
+                : 'No pending shared workspaces found for this email.')
       );
-      setPreview(res);
     } catch (err: any) {
       setErrorMsg(translateInviteError(err?.message));
     } finally {
-      setVerifying(false);
+      setRefreshing(false);
     }
-  };
-
-  const handleConfirmJoin = async () => {
-    if (!preview) return;
-    setClaiming(true);
-    setErrorMsg(null);
-    try {
-      const claimInput = activeToken ? { token: activeToken } : { code: inviteCode.trim() };
-      const res = await claimInvitationByCodeOrToken(
-        user,
-        claimInput,
-        autonomousStudentProfile,
-        { account }
-      );
-      await onInvitationClaimed(res);
-      setClaimedResult({
-        ...res,
-        organizationName: preview.organizationName,
-      });
-      setPreview(null);
-      setInviteCode('');
-      setActiveToken(null);
-      onClearPendingToken();
-    } catch (err: any) {
-      setErrorMsg(translateInviteError(err?.message));
-    } finally {
-      setClaiming(false);
-    }
-  };
-
-  const formatTargetTypeLabel = (targetType: InvitationTargetType): string => {
-    switch (targetType) {
-      case 'school_parent':
-        return t.myParentSpace;
-      case 'family_parent':
-        return t.inviteTargetFamilyParent || t.myParentSpace;
-      case 'student_parent':
-        return t.inviteTargetStudentParent || t.myParentSpace;
-      case 'school_staff':
-        return t.mySchoolSpace;
-      case 'school_student':
-      case 'family_student':
-        return t.myStudentSpace;
-      default:
-        return targetType;
-    }
-  };
-
-  const formatInviteRoleAccessLabel = (item: InvitationPreview): string | null => {
-    if (item.targetType === 'family_parent') {
-      if (item.roleToGrant === 'parent_owner') return t.familyRoleOwner;
-      if (item.roleToGrant === 'parent_reader') return t.familyRoleReader;
-      return t.familyRoleCoParent;
-    }
-    if (item.targetType === 'student_parent') {
-      return item.accessMode === 'read_only' ? t.accessModeReadOnlyOption : t.accessModeManageOption;
-    }
-    if (item.targetType === 'school_parent') {
-      return t.accessModeReadOnlyOption;
-    }
-    if (item.targetType === 'school_staff') {
-      return formatSchoolRole(item.roleToGrant);
-    }
-    return null;
   };
 
   const formatSchoolRole = (role: string): string => {
@@ -392,43 +276,6 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
             </button>
           )}
         </div>
-
-        {/* Success banner after claiming an invitation */}
-        {claimedResult && (
-          <div className="p-5 rounded-2xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-            <div className="flex items-start gap-3">
-              <CheckCircle2 className="w-6 h-6 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-              <div>
-                <h2 className="font-bold text-emerald-950 dark:text-emerald-100">
-                  {t.inviteClaimedSuccessTitle}
-                </h2>
-                <p className="text-xs text-emerald-800 dark:text-emerald-300 mt-0.5">
-                  {t.inviteClaimedSuccessDesc} ({claimedResult.organizationName})
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                if (claimedResult.targetType === 'school_staff') {
-                  onSelectSpace('school', claimedResult.schoolId);
-                } else if (
-                  claimedResult.targetType === 'school_parent' ||
-                  claimedResult.targetType === 'family_parent' ||
-                  claimedResult.targetType === 'student_parent'
-                ) {
-                  onSelectSpace('family');
-                } else {
-                  onSelectSpace('student');
-                }
-              }}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 shrink-0"
-            >
-              {t.openNewSpaceBtn}
-              <ArrowRight size={15} />
-            </button>
-          </div>
-        )}
 
         {/* Accessible Spaces Cards */}
         <section aria-label={t.chooseSpaceTitle}>
@@ -678,164 +525,65 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
           )}
         </section>
 
-        {/* REJOINDRE UN ESPACE AVEC UN CODE D'INVITATION */}
-        <section className="bg-white dark:bg-slate-900 border-2 border-indigo-200 dark:border-indigo-900/70 rounded-2xl p-6 sm:p-7 shadow-sm space-y-5">
-          <div className="flex items-start gap-3.5">
-            <div className="w-11 h-11 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
-              <Ticket size={22} />
-            </div>
-            <div>
-              <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 dark:text-white">
-                {t.joinInviteTitle}
-              </h2>
-              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1 max-w-3xl">
-                {t.joinInviteDesc}
-              </p>
-            </div>
-          </div>
-
-          {!eligibility.allowed ? (
-            <div className="p-4 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 flex items-start gap-3 text-xs sm:text-sm text-amber-900 dark:text-amber-200">
-              <ShieldAlert className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+        {/* ACCÈS PARTAGÉS SANS CODE NI LIEN */}
+        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-7 shadow-sm space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div className="flex items-start gap-3.5">
+              <div className="w-11 h-11 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                <MailCheck size={22} />
+              </div>
               <div>
-                <p className="font-bold">
-                  {translateInviteError(eligibility.reasonCode)}
+                <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 dark:text-white">
+                  {t.joinInviteTitle}
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1 max-w-2xl">
+                  {t.joinInviteDesc}
                 </p>
+                {user.email && (
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5">
+                    {language === 'fr' ? 'Adresse active :' : 'Active email:'}{' '}
+                    <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">
+                      {user.email}
+                    </span>
+                  </p>
+                )}
               </div>
             </div>
-          ) : (
-            <>
-              <form onSubmit={handleVerifyCode} className="flex flex-col sm:flex-row gap-3">
-                <div className="relative flex-1">
-                  <KeyRound size={16} className="absolute left-3.5 top-3.5 text-slate-400" />
-                  <input
-                    type="text"
-                    value={inviteCode}
-                    onChange={(e) => {
-                      setInviteCode(e.target.value);
-                      setActiveToken(null);
-                      setPreview(null);
-                      setErrorMsg(null);
-                    }}
-                    placeholder={t.inviteCodePlaceholder}
-                    className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono uppercase focus:ring-2 focus:ring-indigo-500 outline-none"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={verifying || claiming || !inviteCode.trim()}
-                  className="px-5 py-2.5 rounded-xl bg-slate-900 dark:bg-indigo-600 text-white text-sm font-bold hover:bg-slate-800 dark:hover:bg-indigo-700 disabled:opacity-50 shrink-0"
-                >
-                  {verifying ? t.verifyingInviteBtn : t.verifyInviteBtn}
-                </button>
-              </form>
 
-              {errorMsg && (
-                <div className="p-3.5 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 flex items-start gap-2.5 text-xs sm:text-sm text-rose-700 dark:text-rose-300">
-                  <ShieldAlert size={16} className="shrink-0 mt-0.5" />
-                  <span>{errorMsg}</span>
-                </div>
-              )}
+            {eligibility.allowed && (
+              <button
+                type="button"
+                onClick={() => void handleRefreshAccess()}
+                disabled={refreshing}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-indigo-600 text-white text-xs sm:text-sm font-bold hover:bg-slate-800 dark:hover:bg-indigo-700 disabled:opacity-50 shrink-0 self-start sm:self-center"
+              >
+                <RefreshCw size={15} className={refreshing ? 'animate-spin' : ''} />
+                {refreshing
+                  ? t.refreshingAccessBtn || t.verifyingInviteBtn
+                  : t.refreshAccessBtn || t.verifyInviteBtn}
+              </button>
+            )}
+          </div>
 
-              {/* Verified Invitation Preview Card */}
-              {preview && (
-                <div className="p-5 rounded-2xl border-2 border-emerald-300 dark:border-emerald-700 bg-emerald-50/70 dark:bg-emerald-950/30 space-y-4">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-2 text-emerald-900 dark:text-emerald-200 font-bold text-sm sm:text-base">
-                      <CheckCircle2 size={18} className="text-emerald-600 dark:text-emerald-400" />
-                      <span>{t.invitePreviewHeading}</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPreview(null);
-                        setActiveToken(null);
-                        onClearPendingToken();
-                      }}
-                      className="text-slate-400 hover:text-slate-600"
-                      aria-label={t.closeBtn}
-                    >
-                      <X size={16} />
-                    </button>
-                  </div>
+          {!eligibility.allowed && (
+            <div className="p-4 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 flex items-start gap-3 text-xs sm:text-sm text-amber-900 dark:text-amber-200">
+              <ShieldAlert className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              <p className="font-bold">{translateInviteError(eligibility.reasonCode)}</p>
+            </div>
+          )}
 
-                  <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs sm:text-sm bg-white/80 dark:bg-slate-900/60 rounded-xl p-4 border border-emerald-200/70 dark:border-emerald-800/50">
-                    <div>
-                      <dt className="text-slate-500 text-xs">{t.invitePreviewTypeLabel} :</dt>
-                      <dd className="font-bold text-slate-900 dark:text-white">
-                        {formatTargetTypeLabel(preview.targetType)}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-slate-500 text-xs">{t.invitePreviewOrgLabel} :</dt>
-                      <dd className="font-bold text-slate-900 dark:text-white">
-                        {preview.organizationName}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-slate-500 text-xs">{t.invitePreviewProfileLabel} :</dt>
-                      <dd className="font-semibold text-slate-800 dark:text-slate-200">
-                        {preview.profileLabel}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-slate-500 text-xs">{t.invitePreviewInviterLabel} :</dt>
-                      <dd className="font-semibold text-slate-800 dark:text-slate-200">
-                        {preview.inviterName}
-                      </dd>
-                    </div>
-                    {formatInviteRoleAccessLabel(preview) && (
-                      <div className="sm:col-span-2">
-                        <dt className="text-slate-500 text-xs">{t.invitePreviewAccessLabel} :</dt>
-                        <dd className="font-semibold text-indigo-700 dark:text-indigo-300">
-                          {formatInviteRoleAccessLabel(preview)}
-                        </dd>
-                      </div>
-                    )}
-                    {preview.targetEmail && (
-                      <div className="sm:col-span-2">
-                        <dt className="text-slate-500 text-xs">{t.invitePreviewEmailLabel} :</dt>
-                        <dd className="font-mono text-xs text-emerald-700 dark:text-emerald-300">
-                          {preview.targetEmail}
-                        </dd>
-                      </div>
-                    )}
-                  </dl>
+          {errorMsg && (
+            <div className="p-3.5 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 flex items-start gap-2.5 text-xs sm:text-sm text-rose-700 dark:text-rose-300">
+              <ShieldAlert size={16} className="shrink-0 mt-0.5" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
 
-                  {preview.needsAutonomousProfile && !autonomousStudentProfile && (
-                    <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200">
-                      {translateInviteError('INVITE_NEEDS_AUTONOMOUS_PROFILE')}
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={handleConfirmJoin}
-                      disabled={
-                        claiming ||
-                        Boolean(preview.needsAutonomousProfile && !autonomousStudentProfile)
-                      }
-                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-bold hover:bg-emerald-700 disabled:opacity-50"
-                    >
-                      {claiming ? t.joiningSpaceBtn : t.joinThisSpaceBtn}
-                      <ArrowRight size={16} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPreview(null);
-                        setActiveToken(null);
-                        onClearPendingToken();
-                      }}
-                      className="px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
-                    >
-                      {t.cancel}
-                    </button>
-                  </div>
-                </div>
-              )}
-            </>
+          {refreshFeedback && (
+            <div className="p-3.5 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 flex items-start gap-2.5 text-xs sm:text-sm text-emerald-800 dark:text-emerald-200">
+              <CheckCircle2 size={16} className="shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
+              <span>{refreshFeedback}</span>
+            </div>
           )}
         </section>
       </main>

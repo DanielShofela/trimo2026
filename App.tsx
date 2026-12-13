@@ -12,7 +12,6 @@ import {
   ExamSession,
   FamilyStudentLink,
   Grade,
-  InvitationTargetType,
   Language,
   Period,
   PlatformGlobalConfig,
@@ -50,7 +49,6 @@ import SuperAdminConsole from './components/superadmin/SuperAdminConsole';
 import SupportWidgetModal from './components/SupportWidgetModal';
 import { translations } from './translations';
 import { auth } from './src/firebase/client';
-import { extractInviteTokenFromUrl } from './src/domain/securityHelpers';
 import {
   computeAnnualAverage,
   computeCalculatedPeriodGoal,
@@ -58,6 +56,7 @@ import {
   computeOverallAverage,
 } from './src/domain/academicEngine';
 import {
+  activatePendingEmailGrantsForUser,
   addExamSessionDoc,
   addGradeDoc,
   addPeriodDoc,
@@ -219,36 +218,13 @@ const App: React.FC = () => {
   const [myNotifications, setMyNotifications] = useState<PlatformNotification[]>([]);
   const [isNotifDropdownOpen, setIsNotifDropdownOpen] = useState(false);
 
-  // Strict Auth -> Space Selection -> Workspace routing & /invite/accept?token=... preservation
-  const [activeView, setActiveView] = useState<'space_selection' | 'workspace'>('space_selection');
-  const [pendingInviteToken, setPendingInviteToken] = useState<string | null>(() => {
-    const fromUrl = extractInviteTokenFromUrl(window.location);
-    if (fromUrl) {
-      try {
-        sessionStorage.setItem('trimo_pending_invite_token_v1', fromUrl);
-      } catch {
-        // ignore storage errors
-      }
-      if (window.location.pathname.startsWith('/invite')) {
-        window.history.replaceState({}, '', '/');
-      }
-      return fromUrl;
+  // Strict Auth -> Space Selection -> Workspace routing
+  const [activeView, setActiveView] = useState<'space_selection' | 'workspace'>(() => {
+    if (window.location.pathname.startsWith('/invite')) {
+      window.history.replaceState({}, '', '/');
     }
-    try {
-      return sessionStorage.getItem('trimo_pending_invite_token_v1');
-    } catch {
-      return null;
-    }
+    return 'space_selection';
   });
-
-  const clearPendingInviteToken = useCallback(() => {
-    setPendingInviteToken(null);
-    try {
-      sessionStorage.removeItem('trimo_pending_invite_token_v1');
-    } catch {
-      // ignore
-    }
-  }, []);
 
   const menuRef = useRef<HTMLDivElement>(null);
   const spaceMenuRef = useRef<HTMLDivElement>(null);
@@ -275,16 +251,6 @@ const App: React.FC = () => {
   useEffect(() => {
     const onPopState = () => {
       setIsSuperAdminRoute(window.location.pathname.startsWith('/super-admin'));
-      const tok = extractInviteTokenFromUrl(window.location);
-      if (tok) {
-        try {
-          sessionStorage.setItem('trimo_pending_invite_token_v1', tok);
-        } catch {
-          // ignore
-        }
-        setPendingInviteToken(tok);
-        setActiveView('space_selection');
-      }
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -347,16 +313,31 @@ const App: React.FC = () => {
     setLinksReady(false);
     setPrivilegeReady(false);
 
-    ensureAccountDocuments(authUser, { language, theme, consentStatus }).then((acc) => {
-      if (!active) return;
-      setAccount(acc);
-      if (acc.preferredLanguage === 'en' || acc.preferredLanguage === 'fr') {
-        setLanguage(acc.preferredLanguage);
+    void (async () => {
+      try {
+        const acc = await ensureAccountDocuments(authUser, { language, theme, consentStatus });
+        if (!active) return;
+        setAccount(acc);
+        if (acc.preferredLanguage === 'en' || acc.preferredLanguage === 'fr') {
+          setLanguage(acc.preferredLanguage);
+        }
+        if (acc.theme === 'dark' || acc.theme === 'light') {
+          setTheme(acc.theme);
+        }
+        const grantRes = await activatePendingEmailGrantsForUser(authUser);
+        if (!active) return;
+        if (grantRes.activatedCount > 0) {
+          setNoticeBanner(
+            (acc.preferredLanguage || language) === 'en'
+              ? `${grantRes.activatedCount} new shared space(s) automatically added to your account.`
+              : `${grantRes.activatedCount} nouvel(aux) espace(s) partagé(s) ajouté(s) automatiquement à votre compte.`
+          );
+          setTimeout(() => setNoticeBanner(null), 6000);
+        }
+      } catch {
+        // ignore transient bootstrap errors; links listener still runs
       }
-      if (acc.theme === 'dark' || acc.theme === 'light') {
-        setTheme(acc.theme);
-      }
-    });
+    })();
 
     resolvePlatformPrivilege(authUser).then((priv) => {
       if (!active) return;
@@ -945,6 +926,21 @@ const App: React.FC = () => {
     localStorage.setItem('showChronoFlowFab', 'true');
   };
 
+  const handleRefreshDirectAccess = useCallback(async (): Promise<number> => {
+    if (!authUser || !authUser.emailVerified) return 0;
+    const grantRes = await activatePendingEmailGrantsForUser(authUser);
+    await refreshProfiles();
+    if (grantRes.activatedCount > 0) {
+      setNoticeBanner(
+        language === 'en'
+          ? `${grantRes.activatedCount} new shared space(s) added to your account.`
+          : `${grantRes.activatedCount} nouvel(aux) espace(s) ajouté(s) à votre compte.`
+      );
+      setTimeout(() => setNoticeBanner(null), 6000);
+    }
+    return grantRes.activatedCount;
+  }, [authUser, refreshProfiles, language]);
+
   const handleWorkspaceCompleted = async (result: {
     space: WorkspaceSpace;
     profileId?: string;
@@ -960,30 +956,6 @@ const App: React.FC = () => {
       setSelectedChildProfileId(result.profileId);
     }
     setActiveView('workspace');
-    await refreshProfiles();
-  };
-
-  const handleInvitationClaimedOnSelector = async (res: {
-    targetType: InvitationTargetType;
-    profileId?: string;
-    schoolId?: string;
-    familyId?: string;
-  }) => {
-    if (res.targetType === 'school_staff' && res.schoolId) {
-      setActiveSpace('school');
-      setActiveSchoolId(res.schoolId);
-      setSelectedSchoolStudent(null);
-    } else if (
-      res.targetType === 'school_parent' ||
-      res.targetType === 'family_parent' ||
-      res.targetType === 'student_parent'
-    ) {
-      setActiveSpace('family');
-      if (res.profileId) setSelectedChildProfileId(res.profileId);
-    } else {
-      setActiveSpace('student');
-    }
-    await authUser?.getIdToken(true);
     await refreshProfiles();
   };
 
@@ -1201,7 +1173,7 @@ const App: React.FC = () => {
       <>
         <AuthScreen
           unverifiedUser={authUser && !authUser.emailVerified ? authUser : null}
-          pendingInviteNotice={Boolean(pendingInviteToken)}
+          pendingInviteNotice={false}
           language={language}
           setLanguage={handleLanguageChange}
           theme={theme}
@@ -1356,7 +1328,6 @@ const App: React.FC = () => {
           platformPrivilege={platformPrivilege}
           notifications={myNotifications}
           globalConfig={globalConfig}
-          pendingInviteToken={pendingInviteToken}
           language={language}
           theme={theme}
           onToggleLanguage={() => handleLanguageChange(language === 'fr' ? 'en' : 'fr')}
@@ -1370,14 +1341,13 @@ const App: React.FC = () => {
             setActiveView('workspace');
           }}
           onWorkspaceCreated={handleWorkspaceCompleted}
+          onRefreshAccess={handleRefreshDirectAccess}
           onOpenSuperAdmin={navigateToSuperAdmin}
           onOpenSupport={() => setIsSupportModalOpen(true)}
           onMarkNotificationRead={(id) => {
             void markNotificationRead(id);
           }}
           onSignOut={() => void signOut(auth)}
-          onClearPendingToken={clearPendingInviteToken}
-          onInvitationClaimed={handleInvitationClaimedOnSelector}
           t={t}
         />
         <SupportWidgetModal

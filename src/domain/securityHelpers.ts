@@ -55,6 +55,24 @@ export async function hashInviteSecret(raw: string, mode: 'code' | 'token' = 'co
   return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+export function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+export function isValidEmailAddress(email: string): boolean {
+  const clean = normalizeEmail(email);
+  return clean.length >= 3 && clean.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean);
+}
+
+export async function hashEmailForDirectory(email: string): Promise<string> {
+  const normalized = normalizeEmail(email);
+  const encoder = new TextEncoder();
+  const data = encoder.encode(normalized);
+  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+  const hashArray = Array.from(new Uint8Array(hashBuffer));
+  return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 export function buildInviteAcceptanceUrl(token: string, origin?: string): string {
   const base =
     origin ||

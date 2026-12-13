@@ -160,5 +160,42 @@ test('16. School profiles never invoke isManagingParentOfProfile inside canWrite
   assert.equal(schoolBranch.includes('isFamilyManager'), false);
 });
 
+test('17. Account directory enforces non-listable hashed lookup and verified self-only email hash writes', () => {
+  assert.ok(blueprint.entities.AccountDirectoryEntry, 'AccountDirectoryEntry schema missing');
+  assert.match(rulesText, /match \/accountDirectory\/\{emailHash\}[\s\S]*allow get: if isValidId\(emailHash\) && isVerifiedUser\(\);/);
+  assert.match(rulesText, /match \/accountDirectory\/\{emailHash\}[\s\S]*allow list: if false;/);
+  assert.match(
+    rulesText,
+    /match \/accountDirectory\/\{emailHash\}[\s\S]*emailHash == hashing\.sha256\(request\.auth\.token\.email\.lower\(\)\)\.toHexString\(\)\.lower\(\)[\s\S]*incoming\(\)\.uid == request\.auth\.uid/
+  );
+});
+
+test('18. Pending email grants restrict reads/writes to authorized managers or matching targetEmail and forbid co-parent creating parent_owner', () => {
+  assert.ok(blueprint.entities.PendingEmailGrant, 'PendingEmailGrant schema missing');
+  assert.match(rulesText, /function isValidPendingGrantForSelf\(grantId, expectedType\)/);
+  assert.match(rulesText, /match \/pendingEmailGrants\/\{grantId\}[\s\S]*isSchoolActive\(incoming\(\)\.schoolId\)[\s\S]*isSchoolAdmin\(incoming\(\)\.schoolId\)/);
+  assert.match(
+    rulesText,
+    /match \/pendingEmailGrants\/\{grantId\}[\s\S]*incoming\(\)\.targetType == 'family_parent'[\s\S]*incoming\(\)\.roleToGrant in \['co_parent', 'parent_reader'\]\s*\|\|\s*\(incoming\(\)\.roleToGrant == 'parent_owner' && isFamilyOwner\(incoming\(\)\.familyId\)\)/
+  );
+  assert.match(
+    rulesText,
+    /match \/pendingEmailGrants\/\{grantId\}[\s\S]*existing\(\)\.targetEmail == request\.auth\.token\.email\.lower\(\)[\s\S]*incoming\(\)\.status == 'activated'/
+  );
+});
+
+test('19. Direct zero-code additions enforce manager authorization across Family, Student, and School spaces', () => {
+  // Family manager directly adding co_parent/parent_reader while protecting primaryParentUid
+  assert.match(rulesText, /match \/members\/\{memberUid\}[\s\S]*isFamilyManager\(familyId\)[\s\S]*incoming\(\)\.role in \['co_parent', 'parent_reader'\] \|\| isFamilyOwner\(familyId\)/);
+  assert.match(rulesText, /memberUid != get\(familyPath\(familyId\)\)\.data\.primaryParentUid/);
+  // Autonomous student owner directly adding a parent by email without invite code
+  assert.match(rulesText, /match \/familyStudentLinks\/\{linkId\}[\s\S]*isAutonomousStudentOwner\(incoming\(\)\.profileId\)/);
+  // Family manager or school admin/staff directly linking studentAccountUid on academicProfile
+  assert.match(rulesText, /match \/academicProfiles\/\{profileId\}[\s\S]*Action 1b:[\s\S]*isFamilyManager\(existing\(\)\.managementOwnerId\)[\s\S]*isSchoolAdminOrStaff\(existing\(\)\.schoolId\)/);
+  // School admin directly adding staff/teacher
+  assert.match(rulesText, /match \/schools\/\{schoolId\}[\s\S]*match \/members\/\{memberUid\}[\s\S]*isSchoolAdmin\(schoolId\) && isSchoolActive\(schoolId\)/);
+});
+
+
 
 

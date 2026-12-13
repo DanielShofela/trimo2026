@@ -538,6 +538,7 @@ export interface FamilyMember {
   role: FamilyRole;
   status: 'active' | 'revoked';
   claimInviteId?: string | null;
+  pendingGrantId?: string | null;
   createdAt?: any;
   updatedAt?: any;
 }
@@ -551,6 +552,7 @@ export interface FamilyStudentLink {
   parentLabel?: string | null;
   accessMode: AccessMode;
   claimInviteId?: string | null;
+  pendingGrantId?: string | null;
   status: 'active' | 'revoked';
   createdAt?: any;
   updatedAt?: any;
@@ -563,9 +565,52 @@ export interface FamilySchoolLink {
   parentLabel: string;
   parentUid?: string | null;
   claimInviteId?: string | null;
+  pendingGrantId?: string | null;
   status: 'pending' | 'active' | 'revoked';
   createdByUid: string;
   createdAt?: any;
+}
+
+export interface AccountDirectoryEntry {
+  uid: string;
+  displayName: string;
+  emailHash: string;
+  accountStatus: AccountStatus;
+  updatedAt?: any;
+}
+
+export type PendingEmailGrantStatus = 'pending' | 'activated' | 'revoked';
+
+export interface PendingEmailGrant {
+  id: string;
+  targetType: InvitationTargetType;
+  targetEmail: string;
+  emailHash: string;
+  schoolId?: string | null;
+  schoolName?: string | null;
+  familyId?: string | null;
+  familyName?: string | null;
+  profileId?: string | null;
+  profileLabel?: string | null;
+  roleToGrant: InvitationRole;
+  accessMode?: AccessMode | null;
+  relationLabel?: string | null;
+  inviterName?: string | null;
+  status: PendingEmailGrantStatus;
+  activatedByUid?: string | null;
+  activatedAt?: any;
+  revokedAt?: any;
+  createdByUid: string;
+  createdAt?: any;
+  updatedAt?: any;
+}
+
+export interface DirectAccessGrantResult {
+  outcome: 'added_immediately' | 'pending_first_login';
+  targetEmail: string;
+  targetUid?: string;
+  targetDisplayName?: string;
+  grantId?: string;
 }
 
 export interface Invitation {

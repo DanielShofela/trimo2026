@@ -1,28 +1,24 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   AcademicProfile,
   AccessMode,
+  DirectAccessGrantResult,
   FamilyStudentLink,
-  Invitation,
   Language,
+  PendingEmailGrant,
 } from '../types';
 import {
-  issueInvitation,
+  directGrantAccessByEmail,
+  revokePendingEmailGrant,
   revokeStudentParentLink,
-  sendInvitationEmailDispatch,
-  subscribeProfileInvitations,
   subscribeProfileParentLinks,
+  subscribeProfilePendingGrants,
   updateStudentParentAccessMode,
 } from '../src/services/trimoService';
-import InvitationDashboardPanel from './InvitationDashboardPanel';
 import {
-  Check,
-  Copy,
-  KeyRound,
-  Link2,
-  Mail,
-  Send,
+  CheckCircle2,
+  Clock,
   ShieldCheck,
   Trash2,
   UserPlus,
@@ -41,26 +37,18 @@ const StudentParentsBar: React.FC<StudentParentsBarProps> = ({
   user,
   profile,
   language = 'fr',
-  validityHours,
   t,
 }) => {
   const isFr = language === 'fr';
   const [parentLinks, setParentLinks] = useState<FamilyStudentLink[]>([]);
-  const [invitations, setInvitations] = useState<Invitation[]>([]);
-  const [showInviteForm, setShowInviteForm] = useState(false);
-  const [showInvitesPanel, setShowInvitesPanel] = useState(false);
+  const [pendingGrants, setPendingGrants] = useState<PendingEmailGrant[]>([]);
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [showPendingPanel, setShowPendingPanel] = useState(false);
 
   const [relationLabel, setRelationLabel] = useState('');
   const [accessMode, setAccessMode] = useState<AccessMode>('manage');
   const [targetEmail, setTargetEmail] = useState('');
-  const [generatedInvite, setGeneratedInvite] = useState<{
-    inviteId: string;
-    code: string;
-    inviteUrl: string;
-    emailStatus?: 'sent' | 'failed' | 'skipped_unconfigured';
-    mailtoUrl?: string;
-  } | null>(null);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [lastOutcome, setLastOutcome] = useState<DirectAccessGrantResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -70,77 +58,64 @@ const StudentParentsBar: React.FC<StudentParentsBarProps> = ({
   useEffect(() => {
     if (!isOwner) {
       setParentLinks([]);
-      setInvitations([]);
+      setPendingGrants([]);
       return;
     }
     const unsubLinks = subscribeProfileParentLinks(profile.id, setParentLinks);
-    const unsubInvs = subscribeProfileInvitations(profile.id, setInvitations);
+    const unsubGrants = subscribeProfilePendingGrants(profile.id, setPendingGrants);
     return () => {
       unsubLinks();
-      unsubInvs();
+      unsubGrants();
     };
   }, [profile.id, isOwner]);
+
+  const studentParentGrants = useMemo(
+    () => pendingGrants.filter((g) => g.targetType === 'student_parent'),
+    [pendingGrants]
+  );
+
+  const pendingCount = useMemo(
+    () => studentParentGrants.filter((g) => g.status === 'pending').length,
+    [studentParentGrants]
+  );
 
   if (!isOwner) return null;
 
   const studentFullName = `${profile.firstName} ${profile.lastName}`.trim();
 
-  const copyWithFeedback = async (key: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedKey(key);
-      setTimeout(() => setCopiedKey(null), 2000);
-    } catch {
-      // ignore clipboard error
+  const translateGrantError = (err: any): string => {
+    const code = err?.message;
+    if (code && t.inviteErrors && t.inviteErrors[code]) {
+      return t.inviteErrors[code];
     }
+    return code || t.errorGeneric;
   };
 
-  const handleIssueInvite = async (e: React.FormEvent) => {
+  const handleDirectAddParent = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError(null);
-    setGeneratedInvite(null);
+    setLastOutcome(null);
     try {
       const cleanLabel =
         relationLabel.trim() || (isFr ? 'Parent / Tuteur' : 'Parent / Guardian');
-      const res = await issueInvitation({
-        uid: user.uid,
-        inviterName: user.displayName || user.email || studentFullName,
+      const res = await directGrantAccessByEmail({
+        actorUid: user.uid,
+        actorName: user.displayName || user.email || studentFullName,
+        targetEmail,
         targetType: 'student_parent',
         roleToGrant: 'parent_affiliated',
         accessMode,
         profileId: profile.id,
         profileLabel: `${studentFullName} (${cleanLabel})`,
         relationLabel: cleanLabel,
-        targetEmail: targetEmail.trim() || undefined,
-        validityHours,
       });
 
-      let emailStatus: 'sent' | 'failed' | 'skipped_unconfigured' | undefined;
-      let mailtoUrl: string | undefined;
-      if (targetEmail.trim()) {
-        const dispatch = await sendInvitationEmailDispatch({
-          inviteId: res.inviteId,
-          recipientEmail: targetEmail.trim(),
-          organizationName: studentFullName,
-          code: res.code,
-          inviteUrl: res.inviteUrl,
-        });
-        emailStatus = dispatch.emailDeliveryStatus;
-        mailtoUrl = dispatch.mailtoUrl;
-      }
-
-      setGeneratedInvite({
-        inviteId: res.inviteId,
-        code: res.code,
-        inviteUrl: res.inviteUrl,
-        emailStatus,
-        mailtoUrl,
-      });
+      setLastOutcome(res);
       setRelationLabel('');
       setTargetEmail('');
     } catch (err: any) {
-      setError(err?.message || t.errorGeneric);
+      setError(translateGrantError(err));
     } finally {
       setBusy(false);
     }
@@ -153,7 +128,7 @@ const StudentParentsBar: React.FC<StudentParentsBarProps> = ({
     try {
       await updateStudentParentAccessMode(link.parentUid, profile.id, nextMode);
     } catch (err: any) {
-      setError(err?.message || t.errorGeneric);
+      setError(translateGrantError(err));
     } finally {
       setBusy(false);
     }
@@ -165,13 +140,23 @@ const StudentParentsBar: React.FC<StudentParentsBarProps> = ({
     try {
       await revokeStudentParentLink(link.parentUid, profile.id);
     } catch (err: any) {
-      setError(err?.message || t.errorGeneric);
+      setError(translateGrantError(err));
     } finally {
       setBusy(false);
     }
   };
 
-  const studentParentInvites = invitations.filter((inv) => inv.targetType === 'student_parent');
+  const handleRevokeGrant = async (grant: PendingEmailGrant) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await revokePendingEmailGrant(grant.id);
+    } catch (err: any) {
+      setError(translateGrantError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 mb-6 space-y-3">
@@ -198,40 +183,69 @@ const StudentParentsBar: React.FC<StudentParentsBarProps> = ({
           <button
             type="button"
             onClick={() => {
-              setShowInviteForm((v) => !v);
-              setShowInvitesPanel(false);
+              setShowAddForm((v) => !v);
+              setShowPendingPanel(false);
               setError(null);
             }}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
-              showInviteForm
+              showAddForm
                 ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300'
                 : 'border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700'
             }`}
           >
             <UserPlus size={14} />
-            {t.inviteParentBtn || (isFr ? 'Inviter un parent' : 'Invite parent')}
+            {t.inviteParentBtn || (isFr ? 'Ajouter un parent' : 'Add parent')}
           </button>
 
-          {(studentParentInvites.length > 0 || showInvitesPanel) && (
+          {(studentParentGrants.length > 0 || showPendingPanel) && (
             <button
               type="button"
               onClick={() => {
-                setShowInvitesPanel((v) => !v);
-                setShowInviteForm(false);
+                setShowPendingPanel((v) => !v);
+                setShowAddForm(false);
                 setError(null);
               }}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold tabular-nums transition-colors ${
-                showInvitesPanel
+                showPendingPanel
                   ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300'
                   : 'border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700'
               }`}
             >
-              <Mail size={14} />
-              {isFr ? 'Invitations' : 'Invitations'} ({studentParentInvites.length})
+              <Clock size={14} />
+              {isFr ? 'En attente' : 'Pending'} ({pendingCount})
             </button>
           )}
         </div>
       </div>
+
+      {lastOutcome && (
+        <div
+          className={`flex items-start gap-2.5 rounded-lg px-3.5 py-2.5 text-xs border ${
+            lastOutcome.outcome === 'added_immediately'
+              ? 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
+              : 'bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200'
+          }`}
+        >
+          {lastOutcome.outcome === 'added_immediately' ? (
+            <CheckCircle2 size={15} className="shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
+          ) : (
+            <Clock size={15} className="shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+          )}
+          <span className="font-medium">
+            {lastOutcome.outcome === 'added_immediately'
+              ? typeof t.directAccessAddedNow === 'function'
+                ? t.directAccessAddedNow(lastOutcome.targetEmail)
+                : isFr
+                  ? `Accès accordé immédiatement à ${lastOutcome.targetEmail}.`
+                  : `Access granted immediately to ${lastOutcome.targetEmail}.`
+              : typeof t.directAccessPendingLogin === 'function'
+                ? t.directAccessPendingLogin(lastOutcome.targetEmail)
+                : isFr
+                  ? `${lastOutcome.targetEmail} n'a pas encore de compte TRIMO : son accès s'activera dès sa première connexion.`
+                  : `${lastOutcome.targetEmail} does not have a TRIMO account yet: access activates on first login.`}
+          </span>
+        </div>
+      )}
 
       {parentLinks.length > 0 && (
         <div className="divide-y divide-slate-100 dark:divide-slate-700/70 rounded-lg border border-slate-200 dark:border-slate-700">
@@ -288,24 +302,29 @@ const StudentParentsBar: React.FC<StudentParentsBarProps> = ({
         </div>
       )}
 
-      {showInviteForm && (
+      {showAddForm && (
         <div className="pt-3 border-t border-slate-200 dark:border-slate-700 space-y-3">
           <div>
             <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
               {t.studentInviteParentTitle ||
                 (isFr
-                  ? 'Inviter un parent ou co-gestionnaire'
-                  : 'Invite a parent or co-manager')}
+                  ? 'Ajouter directement un parent ou co-gestionnaire'
+                  : 'Directly add a parent or co-manager')}
             </h4>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              {t.studentInviteParentDesc ||
-                (isFr
-                  ? 'En mode « Aux commandes », ce parent peut aussi gérer vos périodes, matières et notes depuis son espace.'
-                  : 'With "Manage" access, this parent can also manage your periods, subjects, and grades from their workspace.')}
+              {t.studentInviteParentDesc}
             </p>
           </div>
 
-          <form onSubmit={handleIssueInvite} className="grid grid-cols-1 md:grid-cols-4 gap-2.5">
+          <form onSubmit={handleDirectAddParent} className="grid grid-cols-1 md:grid-cols-4 gap-2.5">
+            <input
+              type="email"
+              value={targetEmail}
+              onChange={(e) => setTargetEmail(e.target.value)}
+              placeholder={t.optionalEmailPlaceholder || (isFr ? 'E-mail du parent (obligatoire)' : 'Parent email (required)')}
+              required
+              className="p-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-sm"
+            />
             <input
               type="text"
               value={relationLabel}
@@ -330,91 +349,63 @@ const StudentParentsBar: React.FC<StudentParentsBarProps> = ({
                   (isFr ? 'Lecture seule (consultation)' : 'Read-only (view only)')}
               </option>
             </select>
-            <input
-              type="email"
-              value={targetEmail}
-              onChange={(e) => setTargetEmail(e.target.value)}
-              placeholder={
-                t.optionalEmailPlaceholder || (isFr ? 'E-mail (optionnel)' : 'Email (optional)')
-              }
-              className="p-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-sm"
-            />
             <button
               type="submit"
               disabled={busy}
               className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold disabled:opacity-50"
             >
-              {t.generateInviteBtn || (isFr ? 'Générer l’invitation' : 'Generate invite')}
+              {t.generateInviteBtn || (isFr ? 'Ajouter directement' : 'Add directly')}
             </button>
           </form>
-
-          {generatedInvite && (
-            <div className="p-3 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/30 space-y-2 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <KeyRound size={14} className="text-blue-600 dark:text-blue-400" />
-                  <code className="font-mono font-bold tabular-nums text-sm text-blue-700 dark:text-blue-300">
-                    {generatedInvite.code}
-                  </code>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void copyWithFeedback('stu-parent-code', generatedInvite.code)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-blue-300 dark:border-blue-700 bg-white dark:bg-slate-800 font-semibold"
-                  >
-                    {copiedKey === 'stu-parent-code' ? <Check size={12} /> : <Copy size={12} />}
-                    {t.inviteManagement?.copyCodeBtn || (isFr ? 'Copier le code' : 'Copy code')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void copyWithFeedback('stu-parent-url', generatedInvite.inviteUrl)
-                    }
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 font-semibold"
-                  >
-                    {copiedKey === 'stu-parent-url' ? <Check size={12} /> : <Link2 size={12} />}
-                    {t.inviteManagement?.copyLinkBtn || (isFr ? 'Copier le lien' : 'Copy link')}
-                  </button>
-                  {generatedInvite.mailtoUrl && generatedInvite.emailStatus !== 'sent' && (
-                    <a
-                      href={generatedInvite.mailtoUrl}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-600 text-white font-semibold hover:bg-blue-700"
-                    >
-                      <Send size={12} />
-                      {t.inviteManagement?.openMailClientBtn ||
-                        (isFr ? 'Ouvrir ma messagerie' : 'Open email client')}
-                    </a>
-                  )}
-                </div>
-              </div>
-              {generatedInvite.emailStatus === 'sent' && (
-                <p className="text-emerald-700 dark:text-emerald-300 font-medium">
-                  {t.inviteManagement?.emailSentOk ||
-                    (isFr ? "E-mail d'invitation envoyé." : 'Invitation email sent.')}
-                </p>
-              )}
-            </div>
-          )}
         </div>
       )}
 
-      {showInvitesPanel && (
-        <div className="pt-3 border-t border-slate-200 dark:border-slate-700">
-          <InvitationDashboardPanel
-            invitations={studentParentInvites}
-            actorUid={user.uid}
-            inviterName={user.displayName || user.email || studentFullName}
-            language={language}
-            canManage={isOwner}
-            validityHours={validityHours}
-            title={
-              isFr
-                ? `Invitations parents · ${studentFullName}`
-                : `Parent invitations · ${studentFullName}`
-            }
-            t={t}
-          />
+      {showPendingPanel && (
+        <div className="pt-3 border-t border-slate-200 dark:border-slate-700 space-y-2">
+          <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+            {t.inviteManagement?.title || (isFr ? 'Accès en attente de première connexion' : 'Pending first-login access')}
+          </h4>
+          <div className="divide-y divide-slate-100 dark:divide-slate-700/70 rounded-lg border border-slate-200 dark:border-slate-700">
+            {studentParentGrants.map((grant) => (
+              <div
+                key={grant.id}
+                className="p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                    {grant.targetEmail}
+                  </span>
+                  {grant.relationLabel && <span className="text-slate-500">· {grant.relationLabel}</span>}
+                  <span
+                    className={
+                      grant.status === 'activated'
+                        ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                        : grant.status === 'revoked'
+                          ? 'text-rose-600 dark:text-rose-400 font-semibold'
+                          : 'text-amber-600 dark:text-amber-400 font-semibold'
+                    }
+                  >
+                    {grant.status === 'activated'
+                      ? t.statusClaimed
+                      : grant.status === 'revoked'
+                        ? t.statusRevoked
+                        : t.statusPending}
+                  </span>
+                </div>
+                {grant.status === 'pending' && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleRevokeGrant(grant)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 font-semibold hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-50 self-start sm:self-auto"
+                  >
+                    <Trash2 size={12} />
+                    {t.revokeBtn}
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

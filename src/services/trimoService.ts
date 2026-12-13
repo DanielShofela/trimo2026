@@ -22,10 +22,12 @@ import {
   AcademicRegulationRecord,
   AcademicYearRecord,
   AccessMode,
+  AccountDirectoryEntry,
   AccountFamilyLink,
   AccountProfile,
   AccountSchoolLink,
   ConsentStatus,
+  DirectAccessGrantResult,
   EvaluationType,
   ExamSession,
   FamilyMember,
@@ -39,6 +41,7 @@ import {
   InvitationTargetType,
   Language,
   PedagogicalMode,
+  PendingEmailGrant,
   Period,
   RegistrationRequest,
   School,
@@ -60,7 +63,10 @@ import {
   DEFAULT_INVITATION_VALIDITY_HOURS,
   generateInviteToken,
   getEffectiveInvitationStatus,
+  hashEmailForDirectory,
   hashInviteSecret,
+  isValidEmailAddress,
+  normalizeEmail,
 } from '../domain/securityHelpers';
 import { auth, db } from '../firebase/client';
 import { handleFirestoreError, OperationType } from '../firebase/errorHandling';
@@ -88,6 +94,31 @@ export function readLegacyLocalStorage(): LocalStorageSnapshot {
     };
   } catch {
     return { periods: [], subjects: [], grades: [], hasData: false };
+  }
+}
+
+export async function syncAccountDirectoryEntry(
+  user: User,
+  displayName: string,
+  accountStatus: AccountProfile['accountStatus'] = 'active'
+): Promise<void> {
+  if (!user?.uid || !user.email || !user.emailVerified) return;
+  const cleanEmail = normalizeEmail(user.email);
+  if (!isValidEmailAddress(cleanEmail)) return;
+  try {
+    const emailHash = await hashEmailForDirectory(cleanEmail);
+    const cleanName =
+      (displayName && displayName.trim().slice(0, 120)) ||
+      (cleanEmail.split('@')[0] || 'Utilisateur Trimo').slice(0, 120);
+    await setDoc(doc(db, 'accountDirectory', emailHash), {
+      uid: user.uid,
+      displayName: cleanName,
+      emailHash,
+      accountStatus: accountStatus || 'active',
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-fatal directory backfill
   }
 }
 
@@ -122,6 +153,7 @@ export async function ensureAccountDocuments(
           updatedAt: serverTimestamp(),
         });
       }
+      await syncAccountDirectoryEntry(user, data.displayName, data.accountStatus || 'active');
       return data;
     }
 
@@ -151,6 +183,8 @@ export async function ensureAccountDocuments(
       updatedAt: serverTimestamp(),
     });
     await batch.commit();
+
+    await syncAccountDirectoryEntry(user, displayName, initialAccountStatus);
 
     return {
       uid: user.uid,
@@ -1686,10 +1720,13 @@ export async function schoolCreateStudentAndFamily(params: {
   studentEmail?: string;
   periodTemplates: SchoolPeriodTemplate[];
   subjectTemplates: SchoolSubjectTemplate[];
-}): Promise<{ profileId: string; parentCode?: string; studentCode: string }> {
+}): Promise<{
+  profileId: string;
+  studentOutcome?: DirectAccessGrantResult;
+  parentOutcome?: DirectAccessGrantResult;
+}> {
   const profileId = generateId('prof');
   const fullName = `${params.firstName.trim()} ${params.lastName.trim()}`.slice(0, 160);
-  const expiresAt = Timestamp.fromDate(new Date(Date.now() + 7 * 24 * 60 * 60 * 1000));
 
   try {
     const batch = writeBatch(db);
@@ -1741,105 +1778,43 @@ export async function schoolCreateStudentAndFamily(params: {
       });
     });
 
-    // Student invite
-    const studentCode = generateInviteCode();
-    const studentToken = generateInviteToken();
-    const studentInviteId = await hashInviteCode(studentCode);
-    const studentTokenHash = await hashInviteSecret(studentToken, 'token');
-    const studentInvitePayload: Record<string, unknown> = {
-      targetType: 'school_student',
-      schoolId: params.schoolId,
-      schoolName: params.schoolName.slice(0, 160),
-      profileId,
-      profileLabel: fullName,
-      roleToGrant: 'student_affiliated',
-      tokenHash: studentTokenHash,
-      inviterName: params.schoolName.slice(0, 120),
-      status: 'pending',
-      usedCount: 0,
-      expiresAt,
-      createdByUid: params.uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
-    if (params.studentEmail?.trim()) {
-      studentInvitePayload.targetEmail = params.studentEmail.trim().toLowerCase();
-    }
-    batch.set(doc(db, 'invitations', studentInviteId), studentInvitePayload);
-    batch.set(doc(db, 'inviteTokenIndex', studentTokenHash), {
-      inviteId: studentInviteId,
-      schoolId: params.schoolId,
-      targetEmail: params.studentEmail?.trim() ? params.studentEmail.trim().toLowerCase() : null,
-      createdByUid: params.uid,
-      expiresAt,
-      createdAt: serverTimestamp(),
-    });
-    storeGeneratedInviteSecrets(studentInviteId, {
-      code: studentCode,
-      token: studentToken,
-      inviteUrl: buildInviteAcceptanceUrl(studentToken),
-    });
+    await batch.commit();
 
-    // Optional parent profile/link & invite (keyed per inviteId so multiple parents can be pending simultaneously)
-    let parentCode: string | undefined;
-    if (params.parentLabel && params.parentLabel.trim()) {
-      parentCode = generateInviteCode();
-      const parentToken = generateInviteToken();
-      const parentInviteId = await hashInviteCode(parentCode);
-      const parentTokenHash = await hashInviteSecret(parentToken, 'token');
-      const cleanParentLabel = params.parentLabel.trim().slice(0, 120);
+    let studentOutcome: DirectAccessGrantResult | undefined;
+    let parentOutcome: DirectAccessGrantResult | undefined;
 
-      const fsLinkId = `${params.schoolId}_${parentInviteId}`;
-      batch.set(doc(db, 'familySchoolLinks', fsLinkId), {
+    if (params.studentEmail?.trim() && isValidEmailAddress(params.studentEmail)) {
+      studentOutcome = await directGrantAccessByEmail({
+        actorUid: params.uid,
+        actorName: params.schoolName,
+        targetEmail: params.studentEmail,
+        targetType: 'school_student',
+        roleToGrant: 'student_affiliated',
         schoolId: params.schoolId,
+        schoolName: params.schoolName,
         profileId,
-        parentLabel: cleanParentLabel,
-        parentUid: null,
-        claimInviteId: parentInviteId,
-        status: 'pending',
-        createdByUid: params.uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+        profileLabel: fullName,
       });
+    }
 
-      const parentInvitePayload: Record<string, unknown> = {
+    if (params.parentEmail?.trim() && isValidEmailAddress(params.parentEmail)) {
+      const cleanParentLabel = (params.parentLabel?.trim() || 'Parent / Tuteur').slice(0, 120);
+      parentOutcome = await directGrantAccessByEmail({
+        actorUid: params.uid,
+        actorName: params.schoolName,
+        targetEmail: params.parentEmail,
         targetType: 'school_parent',
+        roleToGrant: 'parent_affiliated',
+        accessMode: 'read_only',
+        relationLabel: cleanParentLabel,
         schoolId: params.schoolId,
-        schoolName: params.schoolName.slice(0, 160),
+        schoolName: params.schoolName,
         profileId,
         profileLabel: `${fullName} (${cleanParentLabel})`.slice(0, 160),
-        roleToGrant: 'parent_affiliated',
-        relationLabel: cleanParentLabel,
-        tokenHash: parentTokenHash,
-        inviterName: params.schoolName.slice(0, 120),
-        status: 'pending',
-        usedCount: 0,
-        expiresAt,
-        createdByUid: params.uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      if (params.parentEmail?.trim()) {
-        parentInvitePayload.targetEmail = params.parentEmail.trim().toLowerCase();
-      }
-      batch.set(doc(db, 'invitations', parentInviteId), parentInvitePayload);
-      batch.set(doc(db, 'inviteTokenIndex', parentTokenHash), {
-        inviteId: parentInviteId,
-        schoolId: params.schoolId,
-        targetEmail: params.parentEmail?.trim() ? params.parentEmail.trim().toLowerCase() : null,
-        createdByUid: params.uid,
-        expiresAt,
-        createdAt: serverTimestamp(),
-      });
-      storeGeneratedInviteSecrets(parentInviteId, {
-        code: parentCode,
-        token: parentToken,
-        inviteUrl: buildInviteAcceptanceUrl(parentToken),
       });
     }
 
-    await batch.commit();
-    return { profileId, parentCode, studentCode };
+    return { profileId, studentOutcome, parentOutcome };
   } catch (error) {
     handleFirestoreError(auth, error, OperationType.WRITE, `schools/${params.schoolId}/students`);
   }
@@ -2056,6 +2031,18 @@ export async function revokeSchoolParentLink(
             batch.delete(tokenIdxRef);
           }
         }
+      }
+    }
+
+    if (fsLink.pendingGrantId && fsLink.status === 'pending') {
+      const grantRef = doc(db, 'pendingEmailGrants', fsLink.pendingGrantId);
+      const grantSnap = await getDoc(grantRef).catch(() => null);
+      if (grantSnap?.exists() && grantSnap.data()?.status === 'pending') {
+        batch.update(grantRef, {
+          status: 'revoked',
+          revokedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
       }
     }
 
@@ -3359,4 +3346,771 @@ export async function revokeStudentParentLink(
   } catch (error) {
     handleFirestoreError(auth, error, OperationType.UPDATE, `familyStudentLinks/${linkId}`);
   }
+}
+
+// =============================================================================
+// DIRECT IMMEDIATE ADDITION BY EMAIL & ZERO-CODE AUTO-ACTIVATION
+// =============================================================================
+export async function lookupAccountDirectoryByEmail(
+  email: string
+): Promise<AccountDirectoryEntry | null> {
+  const cleanEmail = normalizeEmail(email);
+  if (!isValidEmailAddress(cleanEmail)) return null;
+  const emailHash = await hashEmailForDirectory(cleanEmail);
+  try {
+    const snap = await getDoc(doc(db, 'accountDirectory', emailHash));
+    return snap.exists() ? (snap.data() as AccountDirectoryEntry) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function discoverFamilyChildIds(
+  familyId: string,
+  seedChildIds: string[] = []
+): Promise<string[]> {
+  const ids = new Set<string>(seedChildIds.filter(Boolean));
+  try {
+    const idxSnap = await getDocs(query(collection(db, 'families', familyId, 'children'), limit(60)));
+    idxSnap.docs.forEach((d) => ids.add(d.id));
+  } catch {
+    // fallback below
+  }
+  if (ids.size === 0) {
+    try {
+      const profSnap = await getDocs(
+        query(
+          collection(db, 'academicProfiles'),
+          where('managementOwnerType', '==', 'family'),
+          where('managementOwnerId', '==', familyId),
+          limit(40)
+        )
+      );
+      profSnap.docs.forEach((d) => ids.add(d.id));
+    } catch {
+      // ignore
+    }
+  }
+  return Array.from(ids);
+}
+
+export async function directGrantAccessByEmail(params: {
+  actorUid: string;
+  actorName?: string;
+  targetEmail: string;
+  targetType: InvitationTargetType;
+  roleToGrant: InvitationRole;
+  schoolId?: string;
+  schoolName?: string;
+  familyId?: string;
+  familyName?: string;
+  profileId?: string;
+  profileLabel?: string;
+  accessMode?: AccessMode;
+  relationLabel?: string;
+  childProfileIds?: string[];
+  assignedClassIds?: string[];
+}): Promise<DirectAccessGrantResult> {
+  const cleanEmail = normalizeEmail(params.targetEmail);
+  if (!isValidEmailAddress(cleanEmail)) {
+    throw new Error('INVALID_EMAIL');
+  }
+  const emailHash = await hashEmailForDirectory(cleanEmail);
+  const directoryEntry = await lookupAccountDirectoryByEmail(cleanEmail);
+
+  if (directoryEntry) {
+    if (
+      directoryEntry.accountStatus === 'suspended' ||
+      directoryEntry.accountStatus === 'rejected'
+    ) {
+      throw new Error('ACCOUNT_BLOCKED');
+    }
+
+    const targetUid = directoryEntry.uid;
+    const resolvedDisplayName = directoryEntry.displayName || cleanEmail;
+
+    if (params.targetType === 'family_parent' && params.familyId) {
+      const grantedRole: FamilyRole =
+        params.roleToGrant === 'parent_owner' || params.roleToGrant === 'parent_reader'
+          ? params.roleToGrant
+          : 'co_parent';
+      const accessMode: AccessMode = grantedRole === 'parent_reader' ? 'read_only' : 'manage';
+      const memberLabel = (params.relationLabel?.trim() || resolvedDisplayName).slice(0, 120);
+      const memberRef = doc(db, 'families', params.familyId, 'members', targetUid);
+
+      try {
+        const memberSnap = await getDoc(memberRef).catch(() => null);
+        if (memberSnap?.exists()) {
+          await updateDoc(memberRef, {
+            displayName: memberLabel,
+            role: grantedRole,
+            status: 'active',
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(memberRef, {
+            uid: targetUid,
+            displayName: memberLabel,
+            role: grantedRole,
+            status: 'active',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        const accFamRef = doc(db, 'accounts', targetUid, 'familyLinks', params.familyId);
+        const accFamSnap = await getDoc(accFamRef).catch(() => null);
+        const cleanFamilyName = (params.familyName || 'Espace Famille').slice(0, 160);
+        if (accFamSnap?.exists()) {
+          await updateDoc(accFamRef, {
+            familyName: cleanFamilyName,
+            role: grantedRole,
+          });
+        } else {
+          await setDoc(accFamRef, {
+            familyId: params.familyId,
+            familyName: cleanFamilyName,
+            role: grantedRole,
+            createdAt: serverTimestamp(),
+          });
+        }
+
+        const childIds = await discoverFamilyChildIds(params.familyId, params.childProfileIds);
+        for (const childId of childIds) {
+          const fslRef = doc(db, 'familyStudentLinks', `${targetUid}_${childId}`);
+          const fslSnap = await getDoc(fslRef).catch(() => null);
+          if (fslSnap?.exists()) {
+            await updateDoc(fslRef, {
+              accessMode,
+              parentLabel: memberLabel,
+              status: 'active',
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            await setDoc(fslRef, {
+              parentUid: targetUid,
+              profileId: childId,
+              familyId: params.familyId,
+              schoolId: null,
+              parentLabel: memberLabel,
+              accessMode,
+              status: 'active',
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+
+        // Best-effort mark any prior pending grants for same family + email as activated
+        try {
+          const oldSnap = await getDocs(
+            query(
+              collection(db, 'pendingEmailGrants'),
+              where('familyId', '==', params.familyId),
+              where('status', '==', 'pending'),
+              limit(40)
+            )
+          );
+          for (const d of oldSnap.docs) {
+            if (d.data()?.targetEmail === cleanEmail && d.data()?.targetType === 'family_parent') {
+              await updateDoc(d.ref, {
+                status: 'activated',
+                activatedByUid: targetUid,
+                activatedAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              }).catch(() => null);
+            }
+          }
+        } catch {
+          // non-fatal
+        }
+
+        return {
+          outcome: 'added_immediately',
+          targetEmail: cleanEmail,
+          targetUid,
+          targetDisplayName: resolvedDisplayName,
+        };
+      } catch (error) {
+        handleFirestoreError(auth, error, OperationType.WRITE, `families/${params.familyId}/members/${targetUid}`);
+      }
+    } else if (params.targetType === 'student_parent' && params.profileId) {
+      const accessMode: AccessMode = params.accessMode === 'read_only' ? 'read_only' : 'manage';
+      const parentLabel = (params.relationLabel?.trim() || resolvedDisplayName).slice(0, 120);
+      const linkId = `${targetUid}_${params.profileId}`;
+      const fslRef = doc(db, 'familyStudentLinks', linkId);
+      try {
+        const fslSnap = await getDoc(fslRef).catch(() => null);
+        if (fslSnap?.exists()) {
+          await updateDoc(fslRef, {
+            accessMode,
+            parentLabel,
+            status: 'active',
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(fslRef, {
+            parentUid: targetUid,
+            profileId: params.profileId,
+            familyId: null,
+            schoolId: null,
+            parentLabel,
+            accessMode,
+            status: 'active',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        return {
+          outcome: 'added_immediately',
+          targetEmail: cleanEmail,
+          targetUid,
+          targetDisplayName: resolvedDisplayName,
+        };
+      } catch (error) {
+        handleFirestoreError(auth, error, OperationType.WRITE, `familyStudentLinks/${linkId}`);
+      }
+    } else if (
+      (params.targetType === 'family_student' || params.targetType === 'school_student') &&
+      params.profileId
+    ) {
+      try {
+        await updateDoc(doc(db, 'academicProfiles', params.profileId), {
+          studentAccountUid: targetUid,
+          updatedAt: serverTimestamp(),
+        });
+        return {
+          outcome: 'added_immediately',
+          targetEmail: cleanEmail,
+          targetUid,
+          targetDisplayName: resolvedDisplayName,
+        };
+      } catch (error) {
+        handleFirestoreError(auth, error, OperationType.UPDATE, `academicProfiles/${params.profileId}`);
+      }
+    } else if (params.targetType === 'school_staff' && params.schoolId) {
+      const role: SchoolRole =
+        params.roleToGrant === 'school_admin' || params.roleToGrant === 'staff'
+          ? params.roleToGrant
+          : 'teacher';
+      const staffName = (params.relationLabel?.trim() || resolvedDisplayName).slice(0, 120);
+      const memberRef = doc(db, 'schools', params.schoolId, 'members', targetUid);
+      try {
+        const memberSnap = await getDoc(memberRef).catch(() => null);
+        if (memberSnap?.exists()) {
+          await updateDoc(memberRef, {
+            displayName: staffName,
+            role,
+            assignedClassIds: Array.isArray(params.assignedClassIds)
+              ? params.assignedClassIds.slice(0, 50)
+              : Array.isArray(memberSnap.data()?.assignedClassIds)
+                ? memberSnap.data()!.assignedClassIds
+                : [],
+            status: 'active',
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(memberRef, {
+            uid: targetUid,
+            displayName: staffName,
+            role,
+            assignedClassIds: Array.isArray(params.assignedClassIds)
+              ? params.assignedClassIds.slice(0, 50)
+              : [],
+            status: 'active',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        const accSchoolRef = doc(db, 'accounts', targetUid, 'schoolLinks', params.schoolId);
+        const accSchoolSnap = await getDoc(accSchoolRef).catch(() => null);
+        const cleanSchoolName = (params.schoolName || 'Établissement').slice(0, 160);
+        if (accSchoolSnap?.exists()) {
+          await updateDoc(accSchoolRef, {
+            schoolName: cleanSchoolName,
+            role,
+          });
+        } else {
+          await setDoc(accSchoolRef, {
+            schoolId: params.schoolId,
+            schoolName: cleanSchoolName,
+            role,
+            createdAt: serverTimestamp(),
+          });
+        }
+
+        return {
+          outcome: 'added_immediately',
+          targetEmail: cleanEmail,
+          targetUid,
+          targetDisplayName: resolvedDisplayName,
+        };
+      } catch (error) {
+        handleFirestoreError(auth, error, OperationType.WRITE, `schools/${params.schoolId}/members/${targetUid}`);
+      }
+    } else if (params.targetType === 'school_parent' && params.schoolId && params.profileId) {
+      const parentLabel = (params.relationLabel?.trim() || resolvedDisplayName).slice(0, 120);
+      const fslId = `${targetUid}_${params.profileId}`;
+      const fslRef = doc(db, 'familyStudentLinks', fslId);
+      const fsId = `${params.schoolId}_${targetUid}_${params.profileId}`;
+      const fsRef = doc(db, 'familySchoolLinks', fsId);
+
+      try {
+        const fslSnap = await getDoc(fslRef).catch(() => null);
+        if (fslSnap?.exists()) {
+          await updateDoc(fslRef, {
+            parentLabel,
+            status: 'active',
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(fslRef, {
+            parentUid: targetUid,
+            profileId: params.profileId,
+            schoolId: params.schoolId,
+            familyId: null,
+            parentLabel,
+            accessMode: 'read_only',
+            status: 'active',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        const fsSnap = await getDoc(fsRef).catch(() => null);
+        if (fsSnap?.exists()) {
+          await updateDoc(fsRef, {
+            parentLabel,
+            parentUid: targetUid,
+            status: 'active',
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(fsRef, {
+            schoolId: params.schoolId,
+            profileId: params.profileId,
+            parentLabel,
+            parentUid: targetUid,
+            status: 'active',
+            createdByUid: params.actorUid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        return {
+          outcome: 'added_immediately',
+          targetEmail: cleanEmail,
+          targetUid,
+          targetDisplayName: resolvedDisplayName,
+        };
+      } catch (error) {
+        handleFirestoreError(auth, error, OperationType.WRITE, `familySchoolLinks/${fsId}`);
+      }
+    }
+  }
+
+  // Path B: User has not registered on TRIMO yet -> create a zero-code pendingEmailGrant
+  const grantId = generateId('peg');
+  try {
+    const payload: Record<string, unknown> = {
+      targetType: params.targetType,
+      targetEmail: cleanEmail,
+      emailHash,
+      roleToGrant: params.roleToGrant,
+      inviterName: (params.actorName || params.schoolName || params.familyName || 'Administrateur TRIMO')
+        .trim()
+        .slice(0, 120),
+      status: 'pending',
+      createdByUid: params.actorUid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (params.schoolId) payload.schoolId = params.schoolId;
+    if (params.schoolName) payload.schoolName = params.schoolName.slice(0, 160);
+    if (params.familyId) payload.familyId = params.familyId;
+    if (params.familyName) payload.familyName = params.familyName.slice(0, 160);
+    if (params.profileId) payload.profileId = params.profileId;
+    if (params.profileLabel) payload.profileLabel = params.profileLabel.slice(0, 160);
+    if (params.accessMode) payload.accessMode = params.accessMode;
+    if (params.relationLabel?.trim()) payload.relationLabel = params.relationLabel.trim().slice(0, 120);
+
+    await setDoc(doc(db, 'pendingEmailGrants', grantId), payload);
+
+    if (params.targetType === 'school_parent' && params.schoolId && params.profileId) {
+      const cleanParentLabel = (params.relationLabel?.trim() || 'Parent / Tuteur').slice(0, 120);
+      await setDoc(doc(db, 'familySchoolLinks', `${params.schoolId}_${grantId}`), {
+        schoolId: params.schoolId,
+        profileId: params.profileId,
+        parentLabel: cleanParentLabel,
+        parentUid: null,
+        pendingGrantId: grantId,
+        status: 'pending',
+        createdByUid: params.actorUid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    return {
+      outcome: 'pending_first_login',
+      targetEmail: cleanEmail,
+      grantId,
+    };
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.CREATE, `pendingEmailGrants/${grantId}`);
+  }
+}
+
+export async function revokePendingEmailGrant(
+  grantId: string,
+  schoolId?: string | null
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'pendingEmailGrants', grantId), {
+      status: 'revoked',
+      revokedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    if (schoolId) {
+      const fsRef = doc(db, 'familySchoolLinks', `${schoolId}_${grantId}`);
+      const fsSnap = await getDoc(fsRef).catch(() => null);
+      if (fsSnap?.exists() && fsSnap.data()?.status === 'pending') {
+        await updateDoc(fsRef, {
+          status: 'revoked',
+          updatedAt: serverTimestamp(),
+        }).catch(() => null);
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.UPDATE, `pendingEmailGrants/${grantId}`);
+  }
+}
+
+export function subscribeFamilyPendingGrants(
+  familyId: string,
+  onGrants: (grants: PendingEmailGrant[]) => void
+): Unsubscribe {
+  return onSnapshot(
+    query(collection(db, 'pendingEmailGrants'), where('familyId', '==', familyId), limit(60)),
+    (snap) => {
+      const items = snap.docs
+        .map((d) => ({ id: d.id, ...(d.data() as Omit<PendingEmailGrant, 'id'>) }))
+        .sort((a, b) => {
+          const am = typeof a.createdAt?.toMillis === 'function' ? a.createdAt.toMillis() : 0;
+          const bm = typeof b.createdAt?.toMillis === 'function' ? b.createdAt.toMillis() : 0;
+          return bm - am;
+        });
+      onGrants(items);
+    },
+    () => onGrants([])
+  );
+}
+
+export function subscribeProfilePendingGrants(
+  profileId: string,
+  onGrants: (grants: PendingEmailGrant[]) => void
+): Unsubscribe {
+  return onSnapshot(
+    query(collection(db, 'pendingEmailGrants'), where('profileId', '==', profileId), limit(60)),
+    (snap) => {
+      const items = snap.docs
+        .map((d) => ({ id: d.id, ...(d.data() as Omit<PendingEmailGrant, 'id'>) }))
+        .sort((a, b) => {
+          const am = typeof a.createdAt?.toMillis === 'function' ? a.createdAt.toMillis() : 0;
+          const bm = typeof b.createdAt?.toMillis === 'function' ? b.createdAt.toMillis() : 0;
+          return bm - am;
+        });
+      onGrants(items);
+    },
+    () => onGrants([])
+  );
+}
+
+export function subscribeSchoolPendingGrants(
+  schoolId: string,
+  onGrants: (grants: PendingEmailGrant[]) => void
+): Unsubscribe {
+  return onSnapshot(
+    query(collection(db, 'pendingEmailGrants'), where('schoolId', '==', schoolId), limit(120)),
+    (snap) => {
+      const items = snap.docs
+        .map((d) => ({ id: d.id, ...(d.data() as Omit<PendingEmailGrant, 'id'>) }))
+        .sort((a, b) => {
+          const am = typeof a.createdAt?.toMillis === 'function' ? a.createdAt.toMillis() : 0;
+          const bm = typeof b.createdAt?.toMillis === 'function' ? b.createdAt.toMillis() : 0;
+          return bm - am;
+        });
+      onGrants(items);
+    },
+    () => onGrants([])
+  );
+}
+
+export async function activatePendingEmailGrantsForUser(
+  user: User
+): Promise<{ activatedCount: number; activatedGrants: PendingEmailGrant[] }> {
+  if (!user?.uid || !user.email || !user.emailVerified) {
+    return { activatedCount: 0, activatedGrants: [] };
+  }
+  const cleanEmail = normalizeEmail(user.email);
+  if (!isValidEmailAddress(cleanEmail)) {
+    return { activatedCount: 0, activatedGrants: [] };
+  }
+
+  let snap;
+  try {
+    snap = await getDocs(
+      query(
+        collection(db, 'pendingEmailGrants'),
+        where('targetEmail', '==', cleanEmail),
+        where('status', '==', 'pending'),
+        limit(40)
+      )
+    );
+  } catch {
+    return { activatedCount: 0, activatedGrants: [] };
+  }
+
+  if (snap.empty) {
+    return { activatedCount: 0, activatedGrants: [] };
+  }
+
+  const activatedGrants: PendingEmailGrant[] = [];
+
+  for (const grantDoc of snap.docs) {
+    const grant: PendingEmailGrant = {
+      id: grantDoc.id,
+      ...(grantDoc.data() as Omit<PendingEmailGrant, 'id'>),
+    };
+
+    try {
+      if (grant.targetType === 'family_parent' && grant.familyId) {
+        const grantedRole: FamilyRole =
+          grant.roleToGrant === 'parent_owner' || grant.roleToGrant === 'parent_reader'
+            ? grant.roleToGrant
+            : 'co_parent';
+        const accessMode: AccessMode = grantedRole === 'parent_reader' ? 'read_only' : 'manage';
+        const displayName = (grant.relationLabel || user.displayName || cleanEmail).slice(0, 120);
+        const memberRef = doc(db, 'families', grant.familyId, 'members', user.uid);
+        const memberSnap = await getDoc(memberRef).catch(() => null);
+        if (memberSnap?.exists()) {
+          await updateDoc(memberRef, {
+            displayName,
+            role: grantedRole,
+            status: 'active',
+            pendingGrantId: grant.id,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(memberRef, {
+            uid: user.uid,
+            displayName,
+            role: grantedRole,
+            pendingGrantId: grant.id,
+            status: 'active',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        const accFamRef = doc(db, 'accounts', user.uid, 'familyLinks', grant.familyId);
+        const accFamSnap = await getDoc(accFamRef).catch(() => null);
+        const familyName = (grant.familyName || 'Espace Famille').slice(0, 160);
+        if (accFamSnap?.exists()) {
+          await updateDoc(accFamRef, { familyName, role: grantedRole });
+        } else {
+          await setDoc(accFamRef, {
+            familyId: grant.familyId,
+            familyName,
+            role: grantedRole,
+            createdAt: serverTimestamp(),
+          });
+        }
+
+        const childIds = await discoverFamilyChildIds(grant.familyId);
+        for (const childId of childIds) {
+          const fslRef = doc(db, 'familyStudentLinks', `${user.uid}_${childId}`);
+          const fslSnap = await getDoc(fslRef).catch(() => null);
+          if (fslSnap?.exists()) {
+            await updateDoc(fslRef, {
+              accessMode,
+              pendingGrantId: grant.id,
+              status: 'active',
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            await setDoc(fslRef, {
+              parentUid: user.uid,
+              profileId: childId,
+              familyId: grant.familyId,
+              schoolId: null,
+              parentLabel: displayName,
+              accessMode,
+              pendingGrantId: grant.id,
+              status: 'active',
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+      } else if (grant.targetType === 'student_parent' && grant.profileId) {
+        const accessMode: AccessMode = grant.accessMode === 'read_only' ? 'read_only' : 'manage';
+        const parentLabel = (grant.relationLabel || user.displayName || cleanEmail).slice(0, 120);
+        const fslRef = doc(db, 'familyStudentLinks', `${user.uid}_${grant.profileId}`);
+        const fslSnap = await getDoc(fslRef).catch(() => null);
+        if (fslSnap?.exists()) {
+          await updateDoc(fslRef, {
+            accessMode,
+            parentLabel,
+            pendingGrantId: grant.id,
+            status: 'active',
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(fslRef, {
+            parentUid: user.uid,
+            profileId: grant.profileId,
+            familyId: null,
+            schoolId: null,
+            parentLabel,
+            accessMode,
+            pendingGrantId: grant.id,
+            status: 'active',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } else if (grant.targetType === 'school_staff' && grant.schoolId) {
+        const role: SchoolRole =
+          grant.roleToGrant === 'school_admin' || grant.roleToGrant === 'staff'
+            ? grant.roleToGrant
+            : 'teacher';
+        const staffName = (grant.relationLabel || user.displayName || cleanEmail).slice(0, 120);
+        const memberRef = doc(db, 'schools', grant.schoolId, 'members', user.uid);
+        const memberSnap = await getDoc(memberRef).catch(() => null);
+        if (memberSnap?.exists()) {
+          await updateDoc(memberRef, {
+            displayName: staffName,
+            role,
+            assignedClassIds: Array.isArray(memberSnap.data()?.assignedClassIds)
+              ? memberSnap.data()!.assignedClassIds
+              : [],
+            pendingGrantId: grant.id,
+            status: 'active',
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(memberRef, {
+            uid: user.uid,
+            displayName: staffName,
+            role,
+            assignedClassIds: [],
+            pendingGrantId: grant.id,
+            status: 'active',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        const accSchRef = doc(db, 'accounts', user.uid, 'schoolLinks', grant.schoolId);
+        const accSchSnap = await getDoc(accSchRef).catch(() => null);
+        const schoolName = (grant.schoolName || 'Établissement').slice(0, 160);
+        if (accSchSnap?.exists()) {
+          await updateDoc(accSchRef, { schoolName, role });
+        } else {
+          await setDoc(accSchRef, {
+            schoolId: grant.schoolId,
+            schoolName,
+            role,
+            createdAt: serverTimestamp(),
+          });
+        }
+      } else if (grant.targetType === 'school_parent' && grant.schoolId && grant.profileId) {
+        const parentLabel = (grant.relationLabel || user.displayName || cleanEmail).slice(0, 120);
+        const fslRef = doc(db, 'familyStudentLinks', `${user.uid}_${grant.profileId}`);
+        const fslSnap = await getDoc(fslRef).catch(() => null);
+        if (fslSnap?.exists()) {
+          await updateDoc(fslRef, {
+            accessMode: 'read_only',
+            parentLabel,
+            pendingGrantId: grant.id,
+            status: 'active',
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(fslRef, {
+            parentUid: user.uid,
+            profileId: grant.profileId,
+            schoolId: grant.schoolId,
+            familyId: null,
+            parentLabel,
+            accessMode: 'read_only',
+            pendingGrantId: grant.id,
+            status: 'active',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        const pendingFsRef = doc(db, 'familySchoolLinks', `${grant.schoolId}_${grant.id}`);
+        const pendingFsSnap = await getDoc(pendingFsRef).catch(() => null);
+        if (pendingFsSnap?.exists() && pendingFsSnap.data()?.status === 'pending') {
+          await updateDoc(pendingFsRef, {
+            parentUid: user.uid,
+            pendingGrantId: grant.id,
+            status: 'active',
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          const directFsRef = doc(
+            db,
+            'familySchoolLinks',
+            `${grant.schoolId}_${user.uid}_${grant.profileId}`
+          );
+          const directFsSnap = await getDoc(directFsRef).catch(() => null);
+          if (!directFsSnap?.exists()) {
+            await setDoc(directFsRef, {
+              schoolId: grant.schoolId,
+              profileId: grant.profileId,
+              parentLabel,
+              parentUid: user.uid,
+              pendingGrantId: grant.id,
+              status: 'active',
+              createdByUid: user.uid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+      } else if (
+        (grant.targetType === 'school_student' || grant.targetType === 'family_student') &&
+        grant.profileId
+      ) {
+        await updateDoc(doc(db, 'academicProfiles', grant.profileId), {
+          studentAccountUid: user.uid,
+          pendingGrantId: grant.id,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      await updateDoc(doc(db, 'pendingEmailGrants', grant.id), {
+        status: 'activated',
+        activatedByUid: user.uid,
+        activatedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      activatedGrants.push({ ...grant, status: 'activated', activatedByUid: user.uid });
+    } catch {
+      // Leave grant pending if transient error or school inactive; next login/refresh will retry
+    }
+  }
+
+  return {
+    activatedCount: activatedGrants.length,
+    activatedGrants,
+  };
 }
