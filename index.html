@@ -3,18 +3,32 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Trimo - Gestionnaire de Notes Scolaires</title>
+  <title>TRIMO — Gestionnaire de Notes Scolaires</title>
   <meta name="description" content="Une application de gestion personnelle des notes scolaires pour suivre les progrès académiques, gérer les matières, les notes, et visualiser les performances par rapport aux objectifs personnels." />
-  <meta property="og:title" content="Trimo - Gestionnaire de Notes Scolaires" />
+  <meta property="og:title" content="TRIMO — Gestionnaire de Notes Scolaires" />
   <meta property="og:description" content="Une application de gestion personnelle des notes scolaires pour suivre les progrès académiques, gérer les matières, les notes, et visualiser les performances par rapport aux objectifs personnels." />
 
   <meta name="theme-color" content="#2563eb" />
+  <meta name="application-name" content="TRIMO" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <meta name="apple-mobile-web-app-title" content="Trimo" />
-  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <meta name="apple-mobile-web-app-title" content="TRIMO" />
+  <meta name="msapplication-TileColor" content="#2563eb" />
+  <meta name="msapplication-TileImage" content="/trimo-pwa-192-v2.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/trimo-apple-touch-icon-v2.png" />
+  <link rel="icon" href="/trimo-favicon-v2.ico" sizes="any" />
+  <link rel="icon" type="image/svg+xml" href="/trimo-favicon-v2.svg" />
+  <script>
+    window.__trimoInstallPrompt = null;
+    window.addEventListener('beforeinstallprompt', function (e) {
+      e.preventDefault();
+      window.__trimoInstallPrompt = e;
+    });
+    window.addEventListener('appinstalled', function () {
+      window.__trimoInstallPrompt = null;
+    });
+  </script>
 
   <script src="https://cdn.tailwindcss.com"></script>
   <script>

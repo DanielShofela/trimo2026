@@ -45,6 +45,7 @@ import {
   validateRegistrationFileBeforeUpload,
 } from '../src/services/registrationService';
 import Logo from './Logo';
+import PWAInstallButton from './PWAInstallButton';
 
 interface RegistrationWizardProps {
   user: User;
@@ -728,6 +729,7 @@ const RegistrationWizard: React.FC<RegistrationWizardProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
+            <PWAInstallButton language={language} compactOnMobile />
             {onCancelComplete && (
               <button
                 type="button"

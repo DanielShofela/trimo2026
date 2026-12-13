@@ -42,6 +42,8 @@ import SuperAdminUsersView from './SuperAdminUsersView';
 import SuperAdminAffiliationsView from './SuperAdminAffiliationsView';
 import SuperAdminRolesView from './SuperAdminRolesView';
 import SuperAdminConfigView from './SuperAdminConfigView';
+import Logo from '../Logo';
+import PWAInstallButton from '../PWAInstallButton';
 import SuperAdminSupportView from './SuperAdminSupportView';
 import SuperAdminAuditView from './SuperAdminAuditView';
 import InvitationDashboardPanel from '../InvitationDashboardPanel';
@@ -331,9 +333,7 @@ const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
       >
         <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center text-white">
-              <ShieldCheck className="w-4 h-4" />
-            </div>
+            <Logo variant="white" showWordmark={false} size="sm" />
             <div>
               <div className="text-xs font-bold tracking-wider text-indigo-400">
                 {t.superAdmin.brandTitle}
@@ -419,6 +419,7 @@ const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
+            <PWAInstallButton language={language} compactOnMobile />
             <button
               type="button"
               onClick={() => void refreshData()}

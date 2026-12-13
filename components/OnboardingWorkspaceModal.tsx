@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { User } from 'firebase/auth';
 import { GraduationCap, Users, Building2, ArrowLeft, X } from 'lucide-react';
+import Logo from './Logo';
 import { AcademicProfile, AccountProfile, RegistrationRequest } from '../types';
 import {
   createAutonomousStudentProfile,
@@ -66,7 +67,7 @@ const OnboardingWorkspaceModal: React.FC<OnboardingWorkspaceModalProps> = ({
       const { profile } = await createFamilyAndChild(
         user.uid,
         user.displayName || user.email || 'Parent',
-        familyName || `Famille ${lastName || 'Trimo'}`,
+        familyName || `Famille ${lastName || 'TRIMO'}`,
         childFirstName,
         childLastName
       );
@@ -111,6 +112,9 @@ const OnboardingWorkspaceModal: React.FC<OnboardingWorkspaceModalProps> = ({
               {t.backLabel}
             </button>
           )}
+          <div className="mb-3">
+            <Logo size="sm" />
+          </div>
           <h2 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100">{t.setupTitle}</h2>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">{t.setupSubtitle}</p>
         </div>

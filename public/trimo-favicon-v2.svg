@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="trimoBlueBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#01ccfe" />
+      <stop offset="48%" stop-color="#0042d4" />
+      <stop offset="100%" stop-color="#0a0164" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#trimoBlueBg)" />
+  <g fill="#ffffff">
+    <!-- Top bar: horizontal then rises diagonally up-right -->
+    <path d="M114 176 H286 C294 176 300 173 306 167 L384 91 A26 26 0 0 1 420 128 L334 212 C322 224 307 230 290 230 H114 A27 27 0 0 1 114 176 Z" />
+    <!-- Middle horizontal rounded bar -->
+    <rect x="84" y="264" width="344" height="54" rx="27" />
+    <!-- Bottom horizontal rounded bar -->
+    <rect x="84" y="348" width="344" height="54" rx="27" />
+  </g>
+</svg>

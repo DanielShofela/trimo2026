@@ -13,33 +13,41 @@ export default defineConfig(() => {
       react(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png'],
+        manifestFilename: 'manifest.webmanifest',
+        includeAssets: [
+          'trimo-favicon-v2.ico',
+          'trimo-favicon-v2.svg',
+          'trimo-apple-touch-icon-v2.png',
+          'trimo-logo-blue-v2.png',
+          'trimo-logo-white-v2.png',
+        ],
         manifest: {
           id: '/',
-          name: 'Trimo - Gestionnaire de Notes Scolaires',
-          short_name: 'Trimo',
+          name: 'TRIMO',
+          short_name: 'TRIMO',
           description:
             'Plateforme multi-espaces École, Parent et Élève pour le suivi des notes, périodes et objectifs académiques.',
           theme_color: '#2563eb',
-          background_color: '#f1f5f9',
+          background_color: '#f8fafc',
           display: 'standalone',
+          orientation: 'any',
           start_url: '/',
           scope: '/',
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: '/trimo-pwa-192-v2.png',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: '/trimo-pwa-512-v2.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-512x512.png',
+              src: '/trimo-pwa-maskable-512-v2.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
@@ -47,9 +55,12 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          skipWaiting: true,
+          clientsClaim: true,
+          cleanupOutdatedCaches: true,
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          globIgnores: ['**/service-worker.js'],
+          globIgnores: ['**/service-worker.js', '**/assets/aistudio/**'],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

@@ -3,6 +3,8 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import ErrorBoundary from './components/ErrorBoundary';
 
+import { registerSW } from 'virtual:pwa-register';
+
 // Ensure any legacy /service-worker.js registration from earlier builds is cleaned up
 if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
   navigator.serviceWorker.getRegistrations().then(async (registrations) => {
@@ -26,6 +28,27 @@ if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
   }).catch(() => {
     // Ignore cleanup errors in restricted contexts
   });
+}
+
+// Automatic silent background PWA updates (refreshes manifest & v2 icons for returning users)
+try {
+  registerSW({
+    immediate: true,
+    onRegisteredSW(_swUrl, registration) {
+      if (!registration) return;
+      const checkUpdate = () => {
+        registration.update().catch(() => {});
+      };
+      window.setInterval(checkUpdate, 60 * 60 * 1000);
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+          checkUpdate();
+        }
+      });
+    },
+  });
+} catch {
+  // Ignore SW registration errors in unsupported contexts
 }
 
 const rootElement = document.getElementById('root');

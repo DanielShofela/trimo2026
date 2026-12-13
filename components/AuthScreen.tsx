@@ -11,6 +11,8 @@ import {
 } from 'firebase/auth';
 import { auth } from '../src/firebase/client';
 import Logo from './Logo';
+import PWAInstallButton from './PWAInstallButton';
+import PWAInstallBanner from './PWAInstallBanner';
 import { Language, Theme } from '../types';
 import { Mail, Lock, User as UserIcon, Sun, Moon, RefreshCw, LogOut, CheckCircle } from 'lucide-react';
 
@@ -109,9 +111,10 @@ const AuthScreen: React.FC<AuthScreenProps> = ({
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 flex flex-col justify-between p-4 sm:p-8">
-      <div className="max-w-5xl w-full mx-auto flex justify-between items-center">
-        <Logo className="h-8 w-auto text-blue-700 dark:text-blue-400" />
-        <div className="flex items-center gap-3">
+      <div className="max-w-5xl w-full mx-auto flex flex-wrap justify-between items-center gap-3">
+        <Logo size="md" />
+        <div className="flex items-center gap-2 sm:gap-3">
+          <PWAInstallButton t={t} compactOnMobile />
           <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-200 dark:bg-slate-800">
             <button
               onClick={() => setTheme('light')}
@@ -184,7 +187,7 @@ const AuthScreen: React.FC<AuthScreenProps> = ({
         ) : (
           <div className="space-y-6">
             <div className="text-center space-y-1">
-              <h1 className="text-2xl font-bold tracking-tight">Trimo</h1>
+              <h1 className="text-2xl font-bold tracking-tight">TRIMO</h1>
               <p className="text-sm text-slate-500 dark:text-slate-400">{t.authSubtitle}</p>
             </div>
 
@@ -307,7 +310,11 @@ const AuthScreen: React.FC<AuthScreenProps> = ({
         )}
       </div>
 
-      <p className="text-center text-xs text-slate-400">Trimo · École · Parent · Élève</p>
+      <div className="max-w-2xl w-full mx-auto mb-6">
+        <PWAInstallBanner t={t} />
+      </div>
+
+      <p className="text-center text-xs text-slate-400">TRIMO · École · Parent · Élève</p>
     </div>
   );
 };

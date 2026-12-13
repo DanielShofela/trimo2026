@@ -23,6 +23,7 @@ import {
 import { auth } from '../src/firebase/client';
 import { markNotificationRead } from '../src/services/registrationService';
 import Logo from './Logo';
+import PWAInstallButton from './PWAInstallButton';
 
 interface WaitingRoomScreenProps {
   user: User;
@@ -139,6 +140,7 @@ const WaitingRoomScreen: React.FC<WaitingRoomScreenProps> = ({
             <span className="text-xs font-mono text-slate-500">{user.email}</span>
           </div>
           <div className="flex items-center gap-2">
+            <PWAInstallButton language={language} compactOnMobile />
             {onBackToSpaces && (
               <button
                 type="button"

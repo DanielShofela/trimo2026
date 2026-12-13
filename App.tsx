@@ -1161,8 +1161,9 @@ const App: React.FC = () => {
   // Loading auth state
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-900 flex items-center justify-center">
-        <div className="w-8 h-8 border-4 border-blue-600 border-t-transparent rounded-full animate-spin" />
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-900 flex flex-col items-center justify-center gap-4 p-6">
+        <Logo size="md" />
+        <div className="w-7 h-7 border-4 border-blue-600 border-t-transparent rounded-full animate-spin" />
       </div>
     );
   }
@@ -1189,8 +1190,9 @@ const App: React.FC = () => {
   if (isSuperAdminRoute) {
     if (!privilegeReady || !platformPrivilege) {
       return (
-        <div className="min-h-screen bg-slate-950 flex items-center justify-center">
-          <div className="w-8 h-8 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin" />
+        <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center gap-4 p-6">
+          <Logo variant="white" size="md" />
+          <div className="w-7 h-7 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin" />
         </div>
       );
     }
@@ -1307,8 +1309,9 @@ const App: React.FC = () => {
   // Wait for account links & privilege before presenting Space Selection
   if (!linksReady || !privilegeReady) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-900 flex items-center justify-center">
-        <div className="w-8 h-8 border-4 border-blue-600 border-t-transparent rounded-full animate-spin" />
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-900 flex flex-col items-center justify-center gap-4 p-6">
+        <Logo size="md" />
+        <div className="w-7 h-7 border-4 border-blue-600 border-t-transparent rounded-full animate-spin" />
       </div>
     );
   }
@@ -1548,8 +1551,8 @@ const App: React.FC = () => {
               </div>
             )}
 
-            <div className="hidden xl:inline-flex shrink-0">
-              <PWAInstallButton t={t} />
+            <div className="inline-flex shrink-0">
+              <PWAInstallButton t={t} compactOnMobile />
             </div>
 
             {/* Notifications Bell */}
@@ -1691,6 +1694,9 @@ const App: React.FC = () => {
               </button>
               {isMobileMenuOpen && (
                 <div className="absolute top-full right-0 mt-2 w-64 bg-white dark:bg-slate-800 rounded-xl shadow-xl p-3 z-40 border border-slate-200 dark:border-slate-700 space-y-3">
+                  <div className="pb-2 border-b border-slate-200 dark:border-slate-700">
+                    <Logo size="sm" />
+                  </div>
                   {hasAnyWorkspace && (
                     <div className="sm:hidden">
                       <p className="text-xs font-semibold text-slate-500 mb-1.5">{t.switchSpace}</p>
@@ -1833,7 +1839,7 @@ const App: React.FC = () => {
                     </button>
 
                     <div className="flex justify-center">
-                      <PWAInstallButton t={t} />
+                      <PWAInstallButton t={t} className="w-full" />
                     </div>
 
                     <button

@@ -15,6 +15,8 @@ import { ResolvedOperatorPrivilege } from '../src/services/superAdminService';
 import { canAccountClaimInvitation } from '../src/domain/securityHelpers';
 import Logo from './Logo';
 import OnboardingWorkspaceModal from './OnboardingWorkspaceModal';
+import PWAInstallButton from './PWAInstallButton';
+import PWAInstallBanner from './PWAInstallBanner';
 import {
   ArrowRight,
   Bell,
@@ -163,6 +165,7 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton t={t} compactOnMobile />
             {/* Notifications */}
             <div className="relative">
               <button
@@ -276,6 +279,8 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
             </button>
           )}
         </div>
+
+        <PWAInstallBanner t={t} />
 
         {/* Accessible Spaces Cards */}
         <section aria-label={t.chooseSpaceTitle}>
