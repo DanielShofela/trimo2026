@@ -205,7 +205,7 @@ const PersonalInfoSection: React.FC<PersonalInfoSectionProps> = ({
           />
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-lg font-bold text-slate-900 dark:text-white truncate">
+              <h3 className="text-lg font-bold text-slate-900 dark:text-white break-words">
                 {currentDisplayName}
               </h3>
               <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1">
@@ -213,7 +213,7 @@ const PersonalInfoSection: React.FC<PersonalInfoSectionProps> = ({
                 {accountStatusLabel}
               </span>
             </div>
-            <p className="text-sm text-slate-500 dark:text-slate-400 font-mono truncate">
+            <p className="text-sm text-slate-500 dark:text-slate-400 font-mono break-all">
               {user.email}
             </p>
             {createdAtFormatted && (
@@ -298,7 +298,7 @@ const PersonalInfoSection: React.FC<PersonalInfoSectionProps> = ({
               <dt className="text-slate-500 dark:text-slate-400 font-medium">
                 {ps.displayNameLabel}
               </dt>
-              <dd className="sm:col-span-2 font-semibold text-slate-900 dark:text-slate-100">
+              <dd className="sm:col-span-2 font-semibold text-slate-900 dark:text-slate-100 min-w-0 break-words">
                 {currentDisplayName}
               </dd>
             </div>
@@ -308,8 +308,8 @@ const PersonalInfoSection: React.FC<PersonalInfoSectionProps> = ({
                 <Mail size={14} />
                 {ps.emailLabel}
               </dt>
-              <dd className="sm:col-span-2 flex flex-wrap items-center gap-2">
-                <span className="font-mono text-slate-900 dark:text-slate-100">{user.email}</span>
+              <dd className="sm:col-span-2 flex flex-wrap items-center gap-2 min-w-0">
+                <span className="font-mono text-slate-900 dark:text-slate-100 break-all">{user.email}</span>
                 <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
                   · {user.emailVerified ? ps.verifiedEmailBadge : ps.unverifiedEmailBadge}
                 </span>

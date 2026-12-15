@@ -45,8 +45,8 @@ const PreferencesSection: React.FC<PreferencesSectionProps> = ({
 
       <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 rounded-2xl divide-y divide-slate-200 dark:divide-slate-700/80">
         {/* Language */}
-        <div className="p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div>
+        <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="min-w-0">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
               <Globe size={15} className="text-blue-600 dark:text-blue-400" />
               {t.language}
@@ -55,7 +55,7 @@ const PreferencesSection: React.FC<PreferencesSectionProps> = ({
               {isFr ? 'Langue d’affichage de l’interface.' : 'Interface display language.'}
             </p>
           </div>
-          <div className="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-slate-900 self-start sm:self-auto">
+          <div className="inline-flex flex-wrap max-w-full p-1 rounded-xl bg-slate-100 dark:bg-slate-900 self-start sm:self-auto">
             {(['fr', 'en'] as Language[]).map((lang) => (
               <button
                 key={lang}
@@ -74,8 +74,8 @@ const PreferencesSection: React.FC<PreferencesSectionProps> = ({
         </div>
 
         {/* Appearance */}
-        <div className="p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div>
+        <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="min-w-0">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
               {t.theme}
             </h3>
@@ -85,7 +85,7 @@ const PreferencesSection: React.FC<PreferencesSectionProps> = ({
                 : 'Choose a fixed theme or follow your device preference.'}
             </p>
           </div>
-          <div className="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-slate-900 self-start sm:self-auto">
+          <div className="inline-flex flex-wrap max-w-full p-1 rounded-xl bg-slate-100 dark:bg-slate-900 self-start sm:self-auto">
             {(
               [
                 { id: 'light', label: ps.appearanceLight, icon: Sun },
@@ -114,8 +114,8 @@ const PreferencesSection: React.FC<PreferencesSectionProps> = ({
         </div>
 
         {/* Notifications / Alerts */}
-        <div className="p-5 flex items-center justify-between gap-4">
-          <div>
+        <div className="p-4 sm:p-5 flex items-center justify-between gap-4">
+          <div className="min-w-0 flex-1">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
               <Bell size={15} className="text-indigo-600 dark:text-indigo-400" />
               {isFr ? 'Alertes de notes, examens et partages' : 'Grade, exam & share alerts'}
@@ -144,8 +144,8 @@ const PreferencesSection: React.FC<PreferencesSectionProps> = ({
         </div>
 
         {/* ChronoFlow Study Timer FAB */}
-        <div className="p-5 flex items-center justify-between gap-4">
-          <div>
+        <div className="p-4 sm:p-5 flex items-center justify-between gap-4">
+          <div className="min-w-0 flex-1">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
               <Clock size={15} className="text-emerald-600 dark:text-emerald-400" />
               {isFr ? 'Raccourci minuteur d’étude ChronoFlow' : 'ChronoFlow study timer shortcut'}
@@ -174,8 +174,8 @@ const PreferencesSection: React.FC<PreferencesSectionProps> = ({
         </div>
 
         {/* Analytics / Consent */}
-        <div className="p-5 flex items-center justify-between gap-4">
-          <div>
+        <div className="p-4 sm:p-5 flex items-center justify-between gap-4">
+          <div className="min-w-0 flex-1">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
               <Shield size={15} className="text-slate-600 dark:text-slate-300" />
               {isFr ? 'Mesures d’audience et amélioration' : 'Usage analytics & improvements'}

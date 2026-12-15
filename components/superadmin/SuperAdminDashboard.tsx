@@ -212,7 +212,7 @@ const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ language, sna
     <div className="space-y-6">
       {/* Period filter bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">
             {isFr ? 'Supervision globale TRIMO' : 'TRIMO Global Telemetry'}
           </h2>
@@ -223,7 +223,7 @@ const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ language, sna
           </p>
         </div>
 
-        <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-1">
+        <div className="inline-flex flex-wrap max-w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-1">
           {(['7d', '30d', '90d', 'all'] as PeriodWindow[]).map((key) => (
             <button
               key={key}
@@ -283,12 +283,12 @@ const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ language, sna
 
       {/* Real Evolution Chart + Breakdown */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <div className="lg:col-span-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+        <div className="lg:col-span-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
               {isFr ? 'Évolution réelle des inscriptions' : 'Live Registration Evolution'}
             </h3>
-            <div className="flex items-center gap-4 text-xs">
+            <div className="flex flex-wrap items-center gap-3 sm:gap-4 text-xs">
               <span className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
                 <span className="w-2.5 h-2.5 rounded-sm bg-indigo-500 inline-block" />
                 {isFr ? 'Comptes' : 'Accounts'}
@@ -348,7 +348,7 @@ const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({ language, sna
         </div>
 
         {/* Distribution & Recent Audit Activity */}
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between">
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 flex flex-col justify-between">
           <div>
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 mb-4">
               {isFr ? 'Répartition des profils académiques' : 'Academic Profile Ownership'}

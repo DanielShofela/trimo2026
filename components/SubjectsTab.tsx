@@ -512,8 +512,8 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
 
   return (
     <div className="bg-white dark:bg-slate-800 p-4 sm:p-6 rounded-xl shadow-md">
-      <div className="flex justify-between items-center mb-6">
-        <div>
+      <div className="flex flex-wrap gap-3 justify-between items-center mb-6">
+        <div className="min-w-0">
           <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">{t.mySubjects}</h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
             {isFr
@@ -524,7 +524,7 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
         {!isReadOnly && !isFormOpen && (
           <button
             onClick={openForm}
-            className="flex items-center gap-2 bg-green-500 text-white px-4 py-2 rounded-lg font-semibold hover:bg-green-600 transition-colors"
+            className="flex items-center gap-2 bg-green-500 text-white px-4 py-2 min-h-[40px] rounded-lg font-semibold hover:bg-green-600 transition-colors shrink-0"
           >
             <Plus size={18} />
             {t.add}
@@ -743,7 +743,7 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
                   </button>
                 </div>
 
-                <div className="grid grid-cols-12 gap-2 px-2 text-[11px] font-semibold text-indigo-800 dark:text-indigo-300">
+                <div className="hidden sm:grid sm:grid-cols-12 gap-2 px-2 text-[11px] font-semibold text-indigo-800 dark:text-indigo-300">
                   <span className="col-span-6">{isFr ? 'Sous-matière' : 'Component'}</span>
                   <span className="col-span-2">{isFr ? 'Coef' : 'Coef'}</span>
                   <span className="col-span-2">{isFr ? 'Obj. /20' : 'Goal /20'}</span>
@@ -762,7 +762,7 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
                           handleUpdateDraftComponent(comp.tempId, { name: e.target.value })
                         }
                         placeholder={`${isFr ? 'Composante' : 'Component'} ${idx + 1}`}
-                        className="col-span-6 p-1.5 text-xs border rounded dark:bg-slate-700 dark:border-slate-600"
+                        className="col-span-12 sm:col-span-6 p-2 sm:p-1.5 text-xs border rounded dark:bg-slate-700 dark:border-slate-600 min-w-0"
                       />
                       <input
                         type="text"
@@ -773,9 +773,9 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
                             internalCoefficient: e.target.value,
                           })
                         }
-                        placeholder="1"
+                        placeholder={isFr ? 'Coef' : 'Coef'}
                         title={isFr ? 'Coefficient interne' : 'Internal coefficient'}
-                        className="col-span-2 p-1.5 text-xs border rounded dark:bg-slate-700 dark:border-slate-600"
+                        className="col-span-4 sm:col-span-2 p-2 sm:p-1.5 text-xs border rounded dark:bg-slate-700 dark:border-slate-600 min-w-0"
                       />
                       <input
                         type="text"
@@ -786,7 +786,7 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
                         }
                         placeholder={isFr ? 'Obj.' : 'Goal'}
                         title={isFr ? 'Sous-objectif /20' : 'Sub-objective /20'}
-                        className="col-span-2 p-1.5 text-xs border rounded dark:bg-slate-700 dark:border-slate-600"
+                        className="col-span-4 sm:col-span-2 p-2 sm:p-1.5 text-xs border rounded dark:bg-slate-700 dark:border-slate-600 min-w-0"
                       />
                       <input
                         type="color"
@@ -794,12 +794,12 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
                         onChange={(e) =>
                           handleUpdateDraftComponent(comp.tempId, { color: e.target.value })
                         }
-                        className="col-span-1 h-7 w-full p-0.5 border rounded dark:bg-slate-700 dark:border-slate-600"
+                        className="col-span-2 sm:col-span-1 h-8 sm:h-7 w-full p-0.5 border rounded dark:bg-slate-700 dark:border-slate-600"
                       />
                       <button
                         type="button"
                         onClick={() => handleRemoveDraftComponent(comp.tempId)}
-                        className="col-span-1 p-1 text-red-500 hover:text-red-700 flex justify-center"
+                        className="col-span-2 sm:col-span-1 p-2 sm:p-1 text-red-500 hover:text-red-700 flex justify-center items-center"
                         aria-label={t.confirmDelete}
                       >
                         <Trash2 size={14} />
@@ -972,7 +972,7 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
                   {/* Mobile */}
                   <div className="sm:hidden">
                     <div className="flex justify-between items-start gap-2">
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
                         {isComposite && (
                           <button
                             type="button"
@@ -982,7 +982,7 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
                                 [subject.id]: !prev[subject.id],
                               }))
                             }
-                            className="p-1 rounded bg-indigo-50 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-300"
+                            className="p-1.5 rounded bg-indigo-50 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-300 shrink-0"
                           >
                             {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
                           </button>
@@ -992,18 +992,18 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
                           style={{ color: subject.color }}
                           className="flex-shrink-0"
                         />
-                        <div>
-                          <span className="font-semibold text-slate-800 dark:text-slate-200">
+                        <div className="min-w-0">
+                          <span className="font-semibold text-slate-800 dark:text-slate-200 break-words">
                             {subject.name}
                           </span>
                           {isComposite && (
-                            <span className="ml-2 text-[11px] font-semibold text-indigo-600 dark:text-indigo-300">
-                              ({comps.length} {isFr ? 'composantes' : 'components'})
+                            <span className="ml-1.5 text-[11px] font-semibold text-indigo-600 dark:text-indigo-300">
+                              ({comps.length} {isFr ? 'comp.' : 'comp.'})
                             </span>
                           )}
                         </div>
                       </div>
-                      <div className="tabular-nums">
+                      <div className="tabular-nums shrink-0">
                         {average !== null ? (
                           <span
                             className={`px-3 py-1 text-sm font-bold rounded-full ${averageColorClasses}`}
@@ -1017,8 +1017,8 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
                         )}
                       </div>
                     </div>
-                    <div className="flex justify-between items-end mt-2">
-                      <div className="text-xs text-slate-500 dark:text-slate-400 space-x-4">
+                    <div className="flex flex-wrap justify-between items-center gap-2 mt-2">
+                      <div className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap gap-x-3 gap-y-1">
                         <span>
                           {t.coefficient}:{' '}
                           <span className="font-medium">{subject.coefficient}</span>
@@ -1331,10 +1331,17 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
 
       {/* Convert Simple -> Composite Modal */}
       {convertingSubject && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+          onClick={() => setConvertingSubject(null)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setConvertingSubject(null);
+          }}
+        >
           <form
             onSubmit={handleConfirmConvert}
-            className="w-full max-w-md bg-white dark:bg-slate-800 rounded-xl p-5 shadow-xl border dark:border-slate-700 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto bg-white dark:bg-slate-800 rounded-xl p-4 sm:p-5 shadow-xl border dark:border-slate-700 space-y-4"
           >
             <h3 className="font-bold text-base text-slate-900 dark:text-slate-100">
               {isFr
@@ -1371,7 +1378,7 @@ const SubjectsTab: React.FC<SubjectsTabProps> = ({
                 className="w-full p-2 text-sm border rounded dark:bg-slate-700 dark:border-slate-600"
               />
             </div>
-            <div className="flex justify-end gap-2 pt-2">
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setConvertingSubject(null)}

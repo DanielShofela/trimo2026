@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Ban,
   Check,
@@ -85,6 +85,19 @@ const InvitationDashboardPanel: React.FC<InvitationDashboardPanelProps> = ({
   } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [, setSecretsVersion] = useState(0);
+
+  useEffect(() => {
+    if (!confirmRevokeInvite && !detailsInvite && !emailModalInvite) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setConfirmRevokeInvite(null);
+        setDetailsInvite(null);
+        setEmailModalInvite(null);
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [confirmRevokeInvite, detailsInvite, emailModalInvite]);
 
   const counts = useMemo(() => {
     const summary = { all: invitations.length, pending: 0, claimed: 0, expired: 0, revoked: 0 };
@@ -405,11 +418,11 @@ const InvitationDashboardPanel: React.FC<InvitationDashboardPanelProps> = ({
                 {effStatus === 'pending' && secrets && (
                   <div className="flex flex-wrap items-center gap-2 text-xs bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-1.5">
                     <KeyRound size={13} className="text-indigo-500 shrink-0" />
-                    <code className="font-mono font-bold text-indigo-700 dark:text-indigo-300">
+                    <code className="font-mono font-bold text-indigo-700 dark:text-indigo-300 shrink-0">
                       {secrets.code}
                     </code>
                     <span className="text-slate-400">·</span>
-                    <span className="truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                    <span className="truncate min-w-0 flex-1 font-mono text-[11px] text-slate-500 dark:text-slate-400">
                       {secrets.inviteUrl}
                     </span>
                   </div>
@@ -459,8 +472,14 @@ const InvitationDashboardPanel: React.FC<InvitationDashboardPanelProps> = ({
 
       {/* Revoke Confirmation Modal */}
       {confirmRevokeInvite && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl max-w-md w-full p-5 space-y-4">
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-2 sm:p-4"
+          onClick={() => setConfirmRevokeInvite(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-t-2xl sm:rounded-xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-4 sm:p-5 space-y-4"
+          >
             <div className="flex items-center justify-between">
               <h4 className="font-bold text-slate-900 dark:text-slate-100">
                 {mgmt.revokeBtn || (isFr ? 'Révoquer' : 'Revoke')}
@@ -468,7 +487,7 @@ const InvitationDashboardPanel: React.FC<InvitationDashboardPanelProps> = ({
               <button
                 type="button"
                 onClick={() => setConfirmRevokeInvite(null)}
-                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white"
+                className="p-2 text-slate-400 hover:text-slate-700 dark:hover:text-white"
               >
                 <X size={16} />
               </button>
@@ -478,7 +497,7 @@ const InvitationDashboardPanel: React.FC<InvitationDashboardPanelProps> = ({
                 ? `Voulez-vous révoquer l'invitation « ${confirmRevokeInvite.profileLabel || confirmRevokeInvite.roleToGrant} » ? Le code et le lien deviendront immédiatement inutilisables.`
                 : `Revoke invitation "${confirmRevokeInvite.profileLabel || confirmRevokeInvite.roleToGrant}"? The code and link will immediately become unusable.`}
             </p>
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-wrap justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setConfirmRevokeInvite(null)}
@@ -501,14 +520,18 @@ const InvitationDashboardPanel: React.FC<InvitationDashboardPanelProps> = ({
 
       {/* Email Prompt Modal (when invitation has no pre-filled targetEmail) */}
       {emailModalInvite && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-2 sm:p-4"
+          onClick={() => setEmailModalInvite(null)}
+        >
           <form
+            onClick={(e) => e.stopPropagation()}
             onSubmit={(e) => {
               e.preventDefault();
               if (!emailInput.trim()) return;
               void dispatchEmailForInvite(emailModalInvite, emailInput);
             }}
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl max-w-md w-full p-5 space-y-4"
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-t-2xl sm:rounded-xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-4 sm:p-5 space-y-4"
           >
             <div className="flex items-center justify-between">
               <h4 className="font-bold text-slate-900 dark:text-slate-100">
@@ -517,7 +540,7 @@ const InvitationDashboardPanel: React.FC<InvitationDashboardPanelProps> = ({
               <button
                 type="button"
                 onClick={() => setEmailModalInvite(null)}
-                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white"
+                className="p-2 text-slate-400 hover:text-slate-700 dark:hover:text-white"
               >
                 <X size={16} />
               </button>
@@ -535,7 +558,7 @@ const InvitationDashboardPanel: React.FC<InvitationDashboardPanelProps> = ({
                 className="w-full p-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm"
               />
             </div>
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-wrap justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setEmailModalInvite(null)}
@@ -558,8 +581,14 @@ const InvitationDashboardPanel: React.FC<InvitationDashboardPanelProps> = ({
 
       {/* Details Modal */}
       {detailsInvite && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl max-w-lg w-full p-5 space-y-3 text-xs">
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-2 sm:p-4"
+          onClick={() => setDetailsInvite(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-t-2xl sm:rounded-xl max-w-lg w-full max-h-[90dvh] overflow-y-auto p-4 sm:p-5 space-y-3 text-xs"
+          >
             <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
               <h4 className="font-bold text-sm text-slate-900 dark:text-slate-100">
                 {mgmt.detailsModalTitle || (isFr ? "Détails de l'invitation" : 'Invitation Details')}
@@ -567,42 +596,42 @@ const InvitationDashboardPanel: React.FC<InvitationDashboardPanelProps> = ({
               <button
                 type="button"
                 onClick={() => setDetailsInvite(null)}
-                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white"
+                className="p-2 text-slate-400 hover:text-slate-700 dark:hover:text-white"
               >
                 <X size={16} />
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
                 <span className="text-slate-400 block">{isFr ? 'Statut effectif' : 'Status'}</span>
                 <span className="font-semibold">{getEffectiveInvitationStatus(detailsInvite)}</span>
               </div>
               <div>
                 <span className="text-slate-400 block">{isFr ? 'Type cible' : 'Target Type'}</span>
-                <span className="font-mono">{detailsInvite.targetType}</span>
+                <span className="font-mono break-all">{detailsInvite.targetType}</span>
               </div>
               <div>
                 <span className="text-slate-400 block">{isFr ? 'Rôle accordé' : 'Role'}</span>
-                <span className="font-mono">
+                <span className="font-mono break-words">
                   {detailsInvite.roleToGrant}
                   {detailsInvite.accessMode ? ` (${detailsInvite.accessMode})` : ''}
                 </span>
               </div>
               <div>
                 <span className="text-slate-400 block">{isFr ? 'Profil / Libellé' : 'Profile / Label'}</span>
-                <span>{detailsInvite.profileLabel || detailsInvite.relationLabel || '—'}</span>
+                <span className="break-words">{detailsInvite.profileLabel || detailsInvite.relationLabel || '—'}</span>
               </div>
               <div>
                 <span className="text-slate-400 block">{isFr ? 'Organisation' : 'Organization'}</span>
-                <span>{detailsInvite.schoolName || detailsInvite.familyName || detailsInvite.familyId || '—'}</span>
+                <span className="break-words">{detailsInvite.schoolName || detailsInvite.familyName || detailsInvite.familyId || '—'}</span>
               </div>
               <div>
                 <span className="text-slate-400 block">{isFr ? 'E-mail cible' : 'Target Email'}</span>
-                <span className="font-mono">{detailsInvite.targetEmail || '—'}</span>
+                <span className="font-mono break-all">{detailsInvite.targetEmail || '—'}</span>
               </div>
               <div>
                 <span className="text-slate-400 block">{isFr ? 'Émise par' : 'Issued by'}</span>
-                <span>{detailsInvite.inviterName || detailsInvite.createdByUid}</span>
+                <span className="break-all">{detailsInvite.inviterName || detailsInvite.createdByUid}</span>
               </div>
               <div>
                 <span className="text-slate-400 block">{isFr ? 'Créée le' : 'Created'}</span>
@@ -614,7 +643,7 @@ const InvitationDashboardPanel: React.FC<InvitationDashboardPanelProps> = ({
               </div>
               <div>
                 <span className="text-slate-400 block">{isFr ? 'Acceptée par' : 'Claimed by'}</span>
-                <span className="font-mono">{detailsInvite.claimedByUid || '—'}</span>
+                <span className="font-mono break-all">{detailsInvite.claimedByUid || '—'}</span>
               </div>
             </div>
           </div>

@@ -61,7 +61,7 @@ const ReadOnlySimulationPanel: React.FC<ReadOnlySimulationPanelProps> = ({
   if (!activePeriodId || subjects.length === 0) return null;
 
   return (
-    <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5 space-y-4">
+    <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 sm:p-5 space-y-4">
       <div>
         <h3 className="text-lg font-bold flex items-center gap-2 text-slate-900 dark:text-slate-100">
           <Target size={20} className="text-blue-600 dark:text-blue-400" />
@@ -94,7 +94,7 @@ const ReadOnlySimulationPanel: React.FC<ReadOnlySimulationPanelProps> = ({
           <select
             value={type}
             onChange={(e) => setType(e.target.value as EvaluationType)}
-            className="flex-1 p-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-sm"
+            className="min-w-0 flex-1 p-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-sm"
           >
             {evalTypes.map((et) => (
               <option key={et} value={et}>
@@ -133,14 +133,14 @@ const ReadOnlySimulationPanel: React.FC<ReadOnlySimulationPanelProps> = ({
               sim.maxGrade
             );
             return (
-              <div key={sim.id} className="py-2.5 flex items-center justify-between gap-3 text-sm">
-                <div>
-                  <p className="font-medium text-slate-900 dark:text-slate-100">{sim.name}</p>
+              <div key={sim.id} className="py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 text-sm">
+                <div className="min-w-0">
+                  <p className="font-medium text-slate-900 dark:text-slate-100 break-words">{sim.name}</p>
                   <p className="text-xs text-slate-500">
                     {subject?.name || t.unknownSubject} · {t.evaluationTypes[sim.type]} · /{sim.maxGrade}
                   </p>
                 </div>
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center justify-between sm:justify-end gap-3 shrink-0">
                   {status === 'achieved' ? (
                     <span className="inline-flex items-center gap-1 text-xs font-semibold text-green-600 dark:text-green-400">
                       <CheckCircle size={14} />

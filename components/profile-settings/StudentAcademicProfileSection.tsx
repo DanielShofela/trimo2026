@@ -206,9 +206,9 @@ const StudentAcademicProfileSection: React.FC<StudentAcademicProfileSectionProps
           const isEditing = editingId === prof.id;
 
           return (
-            <div key={prof.id} className="p-5 space-y-3">
+            <div key={prof.id} className="p-4 sm:p-5 space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                <div className="space-y-1">
+                <div className="space-y-1 min-w-0">
                   <div className="flex items-center gap-2">
                     <GraduationCap size={17} className="text-blue-600 dark:text-blue-400" />
                     <span className="text-base font-bold text-slate-900 dark:text-white">
@@ -305,7 +305,7 @@ const StudentAcademicProfileSection: React.FC<StudentAcademicProfileSectionProps
       {/* Relocated StudentParentsBar controls when autonomous student owner */}
       {autonomousProfile && (
         <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 rounded-2xl overflow-hidden">
-          <div className="p-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-700/80">
+          <div className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-700/80">
             <div>
               <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <Users size={17} className="text-blue-600 dark:text-blue-400" />
@@ -347,7 +347,7 @@ const StudentAcademicProfileSection: React.FC<StudentAcademicProfileSectionProps
           {showAddParent && (
             <form
               onSubmit={(e) => void handleDirectAddParent(e)}
-              className="p-5 bg-slate-50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-700/80 grid grid-cols-1 sm:grid-cols-3 gap-2.5"
+              className="p-4 sm:p-5 bg-slate-50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-700/80 grid grid-cols-1 sm:grid-cols-3 gap-2.5"
             >
               <input
                 type="text"
@@ -368,19 +368,19 @@ const StudentAcademicProfileSection: React.FC<StudentAcademicProfileSectionProps
                   {t.studentParentModeReadOnly || (isFr ? 'Lecture seule' : 'Read-only')}
                 </option>
               </select>
-              <div className="flex gap-2">
+              <div className="flex flex-col sm:flex-row gap-2">
                 <input
                   type="email"
                   required
                   placeholder={isFr ? 'E-mail du parent' : 'Parent email'}
                   value={targetEmail}
                   onChange={(e) => setTargetEmail(e.target.value)}
-                  className="flex-1 px-3 py-2 min-h-[44px] border border-slate-300 dark:border-slate-600 rounded-xl bg-white dark:bg-slate-800 text-sm"
+                  className="min-w-0 flex-1 px-3 py-2 min-h-[44px] border border-slate-300 dark:border-slate-600 rounded-xl bg-white dark:bg-slate-800 text-sm"
                 />
                 <button
                   type="submit"
                   disabled={busy}
-                  className="px-4 py-2 min-h-[44px] rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-50"
+                  className="px-4 py-2 min-h-[44px] rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-50 w-full sm:w-auto whitespace-nowrap"
                 >
                   {t.add}
                 </button>
@@ -399,9 +399,9 @@ const StudentAcademicProfileSection: React.FC<StudentAcademicProfileSectionProps
                   key={link.id}
                   className="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs"
                 >
-                  <div className="flex items-center gap-2">
-                    <ShieldCheck size={14} className="text-blue-600 dark:text-blue-400" />
-                    <span className="font-semibold text-sm text-slate-900 dark:text-slate-100">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <ShieldCheck size={14} className="text-blue-600 dark:text-blue-400 shrink-0" />
+                    <span className="font-semibold text-sm text-slate-900 dark:text-slate-100 break-words">
                       {link.parentLabel}
                     </span>
                     <span className="text-slate-500">
@@ -415,7 +415,7 @@ const StudentAcademicProfileSection: React.FC<StudentAcademicProfileSectionProps
                           : 'Read-only'}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <select
                       value={link.accessMode}
                       disabled={busy}
@@ -450,9 +450,9 @@ const StudentAcademicProfileSection: React.FC<StudentAcademicProfileSectionProps
               {studentParentGrants.map((g) => (
                 <div
                   key={g.id}
-                  className="flex items-center justify-between gap-2 text-xs py-1.5"
+                  className="flex flex-wrap items-center justify-between gap-2 text-xs py-1.5"
                 >
-                  <span className="font-mono">
+                  <span className="font-mono break-all min-w-0">
                     {g.targetEmail}{' '}
                     <span className="font-sans text-slate-500">
                       · {g.status === 'pending' ? t.statusPending : g.status}

@@ -267,11 +267,11 @@ const PeriodsTab: React.FC<PeriodsTabProps> = ({
           </p>
         </div>
         {!isReadOnly && !isFormOpen && (
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2 w-full sm:w-auto">
             <button
               type="button"
               onClick={openHistoricalForm}
-              className="flex items-center gap-2 bg-indigo-600 text-white px-3.5 py-2 rounded-lg text-sm font-semibold hover:bg-indigo-700 transition-colors"
+              className="flex items-center justify-center gap-2 bg-indigo-600 text-white px-3.5 py-2 min-h-[40px] rounded-lg text-sm font-semibold hover:bg-indigo-700 transition-colors"
             >
               <History size={16} />
               {isFr ? 'Ajouter une période passée' : 'Add Past Period'}
@@ -279,7 +279,7 @@ const PeriodsTab: React.FC<PeriodsTabProps> = ({
             <button
               type="button"
               onClick={openStandardForm}
-              className="flex items-center gap-2 bg-green-500 text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-green-600 transition-colors"
+              className="flex items-center justify-center gap-2 bg-green-500 text-white px-4 py-2 min-h-[40px] rounded-lg text-sm font-semibold hover:bg-green-600 transition-colors"
             >
               <Plus size={18} />
               {t.add}
@@ -653,7 +653,7 @@ const PeriodsTab: React.FC<PeriodsTabProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                      <div className="flex flex-wrap items-center justify-between sm:justify-end gap-3 shrink-0">
                         <div className="text-right tabular-nums">
                           <span className="text-[11px] text-slate-500 block">
                             {t.overallAverage}

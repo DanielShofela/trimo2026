@@ -155,15 +155,15 @@ const SuperAdminRolesView: React.FC<SuperAdminRolesViewProps> = ({
 
       {/* Root Owner Shield Card */}
       <div className="rounded-xl border border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-950/30 p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="p-2.5 rounded-lg bg-indigo-600 text-white">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="p-2.5 rounded-lg bg-indigo-600 text-white shrink-0">
             <Lock className="w-5 h-5" />
           </div>
-          <div>
+          <div className="min-w-0">
             <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
               ROOT OWNER — {isFr ? 'Autorité Suprême Verrouillée' : 'Locked Sovereign Authority'}
             </div>
-            <div className="text-xs text-slate-600 dark:text-slate-300 font-mono">
+            <div className="text-xs text-slate-600 dark:text-slate-300 font-mono break-all">
               rootLock UID: {privilege.rootLockOwnerUid || actorUid}
             </div>
           </div>
@@ -177,7 +177,7 @@ const SuperAdminRolesView: React.FC<SuperAdminRolesViewProps> = ({
         {/* Form (Root Owner only) */}
         <form
           onSubmit={(e) => void handleSubmit(e)}
-          className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4"
+          className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-4"
         >
           <div className="flex items-center gap-2">
             <Plus className="w-4 h-4 text-indigo-500" />
@@ -322,9 +322,9 @@ const SuperAdminRolesView: React.FC<SuperAdminRolesViewProps> = ({
         </form>
 
         {/* Delegated Operators Table */}
-        <div className="lg:col-span-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+        <div className="lg:col-span-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-4">
           <div className="flex items-center gap-2">
-            <Shield className="w-4 h-4 text-indigo-500" />
+            <Shield className="w-4 h-4 text-indigo-500 shrink-0" />
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
               {isFr ? 'Opérateurs plateforme délégués' : 'Delegated Operators'} (
               {snapshot.platformAdmins.length})
@@ -349,8 +349,8 @@ const SuperAdminRolesView: React.FC<SuperAdminRolesViewProps> = ({
                     key={op.uid}
                     className="rounded-lg border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap items-start justify-between gap-3"
                   >
-                    <div className="space-y-1.5">
-                      <div className="flex items-center gap-2">
+                    <div className="space-y-1.5 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="font-semibold text-slate-900 dark:text-slate-100">
                           {op.displayName}
                         </span>
@@ -367,7 +367,7 @@ const SuperAdminRolesView: React.FC<SuperAdminRolesViewProps> = ({
                           {op.status}
                         </span>
                       </div>
-                      <div className="text-xs text-slate-500">
+                      <div className="text-xs text-slate-500 break-all">
                         {op.email} · UID: <span className="font-mono">{op.uid}</span>
                       </div>
                       {op.scopeNotes && (

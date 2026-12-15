@@ -516,7 +516,7 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+      <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
           <div className="p-2.5 rounded-lg bg-indigo-50 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400 shrink-0">
             <Building2 size={24} />
@@ -624,7 +624,7 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
           {canAdminister && (
             <form
               onSubmit={handleCreateStudent}
-              className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5 space-y-4"
+              className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 sm:p-5 space-y-4"
             >
               <h3 className="font-bold text-base flex items-center gap-2">
                 <Plus size={18} />
@@ -713,7 +713,7 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
                   return (
                     <div key={stu.id} className="p-4 space-y-3">
                       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-                        <div className="space-y-1">
+                        <div className="space-y-1 min-w-0">
                           <p className="font-semibold text-slate-900 dark:text-slate-100">
                             {stu.firstName} {stu.lastName}
                           </p>
@@ -843,7 +843,7 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
                             onChange={(e) => setLinkStudentEmailValue(e.target.value)}
                             placeholder={t.requiredEmailPlaceholder || (isFr ? 'E-mail de l’élève (obligatoire)' : 'Student email (required)')}
                             required
-                            className="flex-1 p-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-xs"
+                            className="min-w-0 flex-1 p-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-xs"
                           />
                           <button
                             type="submit"
@@ -866,7 +866,7 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
                             onChange={(e) => setExtraParentEmail(e.target.value)}
                             placeholder={t.optionalEmailPlaceholder || (isFr ? 'E-mail du parent (obligatoire)' : 'Parent email (required)')}
                             required
-                            className="flex-1 p-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-xs"
+                            className="min-w-0 flex-1 p-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-xs"
                           />
                           <input
                             type="text"
@@ -877,7 +877,7 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
                               (isFr ? 'Nom / lien (ex: Maman, Papa, Tuteur)' : 'Label (e.g. Mom, Dad)')
                             }
                             required
-                            className="flex-1 p-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-xs"
+                            className="min-w-0 flex-1 p-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-xs"
                           />
                           <button
                             type="submit"
@@ -903,7 +903,7 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
           {canAdminister && (
             <form
               onSubmit={handleCreateClass}
-              className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5 flex flex-col sm:flex-row gap-3"
+              className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row gap-3"
             >
               <input
                 type="text"
@@ -911,7 +911,7 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
                 value={className}
                 onChange={(e) => setClassName(e.target.value)}
                 required
-                className="flex-1 p-2.5 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-sm"
+                className="min-w-0 flex-1 p-2.5 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-sm"
               />
               <input
                 type="text"
@@ -919,7 +919,7 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
                 value={classLevel}
                 onChange={(e) => setClassLevel(e.target.value)}
                 required
-                className="flex-1 p-2.5 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-sm"
+                className="min-w-0 flex-1 p-2.5 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-sm"
               />
               <button
                 type="submit"
@@ -932,8 +932,8 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
           )}
           <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl divide-y divide-slate-200 dark:divide-slate-700">
             {classes.map((c) => (
-              <div key={c.id} className="p-4 flex items-center justify-between">
-                <div>
+              <div key={c.id} className="p-4 flex items-center justify-between gap-2">
+                <div className="min-w-0">
                   <p className="font-semibold">{c.name}</p>
                   <p className="text-xs text-slate-500">
                     {c.level} · {c.academicYear}
@@ -960,7 +960,7 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
 
       {subTab === 'setup' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5 space-y-4">
+          <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 sm:p-5 space-y-4">
             <h3 className="font-bold flex items-center gap-2">
               <Calendar size={18} />
               {t.periods}
@@ -975,35 +975,35 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
                   required
                   className="w-full p-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-sm"
                 />
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     type="date"
                     value={periodStart}
                     onChange={(e) => setPeriodStart(e.target.value)}
                     required
-                    className="p-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-sm"
+                    className="w-full p-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-sm"
                   />
                   <input
                     type="date"
                     value={periodEnd}
                     onChange={(e) => setPeriodEnd(e.target.value)}
                     required
-                    className="p-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-sm"
+                    className="w-full p-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-sm"
                   />
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     type="text"
                     inputMode="decimal"
                     placeholder={t.periodManualGoalLabel}
                     value={periodGoal}
                     onChange={(e) => setPeriodGoal(e.target.value)}
-                    className="flex-1 p-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-sm"
+                    className="min-w-0 flex-1 p-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-sm"
                   />
                   <button
                     type="submit"
                     disabled={busy}
-                    className="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold"
+                    className="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold whitespace-nowrap"
                   >
                     {t.add}
                   </button>
@@ -1012,8 +1012,8 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
             )}
             <div className="divide-y divide-slate-200 dark:divide-slate-700">
               {periodTemplates.map((p) => (
-                <div key={p.id} className="py-2.5 flex items-center justify-between text-sm">
-                  <div>
+                <div key={p.id} className="py-2.5 flex items-center justify-between gap-2 text-sm">
+                  <div className="min-w-0">
                     <p className="font-medium">{p.name}</p>
                     <p className="text-xs text-slate-500">
                       {new Date(p.startDate).toLocaleDateString()} -{' '}
@@ -1034,7 +1034,7 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
             </div>
           </div>
 
-          <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5 space-y-4">
+          <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 sm:p-5 space-y-4">
             <h3 className="font-bold flex items-center gap-2">
               <BookOpen size={18} />
               {t.subjects}
@@ -1049,7 +1049,7 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
                   required
                   className="w-full p-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-sm"
                 />
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <input
                     type="text"
                     inputMode="decimal"
@@ -1106,13 +1106,13 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
             )}
             <div className="divide-y divide-slate-200 dark:divide-slate-700">
               {subjectTemplates.map((s) => (
-                <div key={s.id} className="py-2.5 flex items-center justify-between text-sm">
-                  <div className="flex items-center gap-2">
+                <div key={s.id} className="py-2.5 flex items-center justify-between gap-2 text-sm">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
                     <span
-                      className="w-3 h-3 rounded-sm inline-block"
+                      className="w-3 h-3 rounded-sm inline-block shrink-0"
                       style={{ backgroundColor: s.color }}
                     />
-                    <span className="font-medium">{s.name}</span>
+                    <span className="font-medium break-words">{s.name}</span>
                     <span className="text-xs text-slate-500 font-mono">
                       coef {s.coefficient} · obj {s.goal}/20
                     </span>
@@ -1138,7 +1138,7 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
           {isSchoolAdmin && (
             <form
               onSubmit={handleAddStaffByEmail}
-              className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5 flex flex-col sm:flex-row gap-3"
+              className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row gap-3"
             >
               <select
                 value={staffRole}
@@ -1155,7 +1155,7 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
                 value={staffEmail}
                 onChange={(e) => setStaffEmail(e.target.value)}
                 required
-                className="flex-1 p-2.5 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-sm"
+                className="min-w-0 flex-1 p-2.5 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-sm"
               />
               <button
                 type="submit"
@@ -1178,7 +1178,7 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
                   key={m.uid}
                   className="p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-sm"
                 >
-                  <div className="space-y-0.5">
+                  <div className="space-y-0.5 min-w-0">
                     <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-slate-100">
                       <span>{m.displayName}</span>
                       {isSelf && (
@@ -1261,7 +1261,7 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
             })}
           </div>
 
-          <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-5 space-y-4">
+          <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 sm:p-5 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-slate-100">
                 <Clock size={18} className="text-indigo-600 dark:text-indigo-400" />
@@ -1314,9 +1314,9 @@ const SchoolWorkspace: React.FC<SchoolWorkspaceProps> = ({
                     key={grant.id}
                     className="p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs"
                   >
-                    <div className="space-y-0.5">
+                    <div className="space-y-0.5 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                        <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 break-all">
                           {grant.targetEmail}
                         </span>
                         <span className="text-slate-400">·</span>

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   AcademicProfile,
@@ -13,6 +13,7 @@ import {
 } from '../types';
 import { ResolvedOperatorPrivilege } from '../src/services/superAdminService';
 import Logo from './Logo';
+import NotificationBellMenu from './NotificationBellMenu';
 import OnboardingWorkspaceModal from './OnboardingWorkspaceModal';
 import PWAInstallButton from './PWAInstallButton';
 import PWAInstallBanner from './PWAInstallBanner';
@@ -20,17 +21,17 @@ import UserAvatarBadge from './UserAvatarTrigger';
 import { ProfileSettingsCategory } from './profile-settings/ProfileSettingsWorkspace';
 import {
   ArrowRight,
-  Bell,
   Building2,
   GraduationCap,
   LifeBuoy,
   LogOut,
   Moon,
+  MoreVertical,
   Plus,
+  Settings,
   ShieldCheck,
   Sun,
   Users,
-  X,
 } from 'lucide-react';
 
 interface SpaceSelectionScreenProps {
@@ -89,6 +90,28 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
     'menu' | 'student' | 'family' | 'school' | null
   >(null);
   const [showNotifs, setShowNotifs] = useState(false);
+  const [showOverflowMenu, setShowOverflowMenu] = useState(false);
+  const overflowMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!showOverflowMenu) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowOverflowMenu(false);
+    };
+    const handlePointerDown = (e: MouseEvent | TouchEvent) => {
+      if (overflowMenuRef.current && !overflowMenuRef.current.contains(e.target as Node)) {
+        setShowOverflowMenu(false);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown, { passive: true });
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('touchstart', handlePointerDown);
+    };
+  }, [showOverflowMenu]);
 
   const formatSchoolRole = (role: string): string => {
     if (role === 'school_admin') return language === 'fr' ? 'Administrateur établissement' : 'School Admin';
@@ -106,19 +129,44 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
     schoolLinks.length +
     (hasAdminSpace ? 1 : 0);
 
-  const unreadNotifCount = notifications.filter((n) => !n.read).length;
-
   return (
     <div className="min-h-screen bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
       {/* Top Bar */}
       <header className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 sticky top-0 z-20">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <Logo className="h-8 w-auto text-blue-700 dark:text-blue-400 shrink-0" />
+        <div className="max-w-6xl mx-auto px-3.5 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-3">
+          {/* Left: TRIMO Logo */}
+          <div className="flex items-center min-w-0 shrink-0">
+            <Logo size="sm" className="sm:hidden" />
+            <Logo className="hidden sm:inline-flex h-8 w-auto text-blue-700 dark:text-blue-400" />
+          </div>
+
+          {/* Right: Smartly grouped actions — Notifications, Profile always accessible, secondary controls on md+ or overflow on mobile */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <div className="hidden sm:inline-flex">
+              <PWAInstallButton t={t} compactOnMobile />
+            </div>
+
+            <NotificationBellMenu
+              notifications={notifications}
+              language={language}
+              isOpen={showNotifs}
+              onToggle={() => {
+                setShowNotifs((v) => !v);
+                setShowOverflowMenu(false);
+              }}
+              onClose={() => setShowNotifs(false)}
+              onMarkRead={onMarkNotificationRead}
+            />
+
+            {/* Profile Button — always visible & accessible on mobile & desktop */}
             <button
               type="button"
-              onClick={() => onOpenProfileSettings('personal')}
-              className="flex items-center gap-2.5 pl-2.5 sm:pl-3 border-l border-slate-200 dark:border-slate-700 min-w-0 rounded-lg py-1 pr-2 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors text-left"
+              onClick={() => {
+                setShowNotifs(false);
+                setShowOverflowMenu(false);
+                onOpenProfileSettings('personal');
+              }}
+              className="inline-flex items-center gap-2 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-[40px] p-1 sm:px-2 sm:py-1 rounded-xl md:border md:border-slate-200 md:dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors text-left"
               title={t.profileSettings?.title || 'Mon profil et paramètres'}
               aria-label={t.profileSettings?.title || 'Mon profil et paramètres'}
             >
@@ -128,8 +176,8 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
                 photoURL={user.photoURL}
                 size="sm"
               />
-              <div className="hidden sm:block text-xs text-slate-500 dark:text-slate-400 min-w-0">
-                <p className="font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[180px] md:max-w-[240px]">
+              <div className="hidden md:block text-xs text-slate-500 dark:text-slate-400 min-w-0">
+                <p className="font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[140px] lg:max-w-[200px]">
                   {account?.displayName || user.displayName || user.email}
                 </p>
                 <p className="text-[11px] text-blue-600 dark:text-blue-400 font-medium truncate">
@@ -137,106 +185,160 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
                 </p>
               </div>
             </button>
-          </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <PWAInstallButton t={t} compactOnMobile />
-            {/* Notifications */}
-            <div className="relative">
+            {/* Inline Desktop Utilities (md+) */}
+            <div className="hidden md:flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
-                onClick={() => setShowNotifs((v) => !v)}
-                className="relative p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-                aria-label="Notifications"
+                onClick={onOpenSupport}
+                className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                title={t.supportButton}
+                aria-label={t.supportButton}
               >
-                <Bell size={18} />
-                {unreadNotifCount > 0 && (
-                  <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">
-                    {unreadNotifCount}
-                  </span>
-                )}
+                <LifeBuoy size={18} />
               </button>
-              {showNotifs && (
-                <div className="absolute right-0 mt-2 w-80 max-w-[90vw] bg-white dark:bg-slate-800 rounded-xl shadow-xl border dark:border-slate-700 p-3 z-40 space-y-2">
-                  <div className="flex items-center justify-between border-b dark:border-slate-700 pb-2">
-                    <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                      Notifications
+
+              <button
+                type="button"
+                onClick={onToggleTheme}
+                className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                aria-label={t.theme}
+                title={t.theme}
+              >
+                {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+              </button>
+
+              <button
+                type="button"
+                onClick={onToggleLanguage}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-bold hover:bg-slate-50 dark:hover:bg-slate-800"
+                aria-label={t.language}
+              >
+                {language === 'fr' ? 'FR' : 'EN'}
+              </button>
+
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+              >
+                <LogOut size={14} />
+                <span>{t.signOut}</span>
+              </button>
+            </div>
+
+            {/* Secondary Actions Overflow Menu on Mobile / Small Tablets (< md) */}
+            <div ref={overflowMenuRef} className="relative md:hidden shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowOverflowMenu((v) => !v);
+                  setShowNotifs(false);
+                }}
+                className="inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                aria-label={language === 'fr' ? 'Plus d’actions' : 'More actions'}
+                aria-expanded={showOverflowMenu}
+                aria-haspopup="menu"
+              >
+                <MoreVertical size={18} />
+              </button>
+
+              {showOverflowMenu && (
+                <div
+                  role="menu"
+                  className="absolute right-0 top-full mt-2 w-64 max-w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto overscroll-contain bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 p-2.5 z-40 space-y-1.5"
+                >
+                  <div className="px-2.5 py-2 border-b border-slate-200 dark:border-slate-700">
+                    <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                      {account?.displayName || user.displayName || user.email}
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      {user.email}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowOverflowMenu(false);
+                      onOpenProfileSettings('personal');
+                    }}
+                    className="w-full min-h-[42px] px-2.5 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/70 flex items-center gap-2.5 text-left"
+                  >
+                    <Settings size={15} className="text-blue-600 dark:text-blue-400 shrink-0" />
+                    <span className="truncate">{t.profileSettings?.title || 'Mon profil et paramètres'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowOverflowMenu(false);
+                      onOpenSupport();
+                    }}
+                    className="w-full min-h-[42px] px-2.5 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/70 flex items-center gap-2.5 text-left"
+                  >
+                    <LifeBuoy size={15} className="text-indigo-500 shrink-0" />
+                    <span>{t.supportButton}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onToggleTheme}
+                    className="w-full min-h-[42px] px-2.5 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/70 flex items-center justify-between gap-2 text-left"
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      {theme === 'dark' ? (
+                        <Sun size={15} className="text-amber-500 shrink-0" />
+                      ) : (
+                        <Moon size={15} className="text-slate-500 shrink-0" />
+                      )}
+                      <span>{t.theme}</span>
                     </span>
-                    <button type="button" onClick={() => setShowNotifs(false)}>
-                      <X size={14} />
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-700">
+                      {theme === 'dark' ? t.darkTheme : t.lightTheme}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onToggleLanguage}
+                    className="w-full min-h-[42px] px-2.5 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/70 flex items-center justify-between gap-2 text-left"
+                  >
+                    <span>{t.language}</span>
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-700">
+                      {language === 'fr' ? 'FR' : 'EN'}
+                    </span>
+                  </button>
+
+                  <div className="sm:hidden">
+                    <PWAInstallButton t={t} className="w-full justify-center min-h-[42px]" />
+                  </div>
+
+                  <div className="pt-1 border-t border-slate-200 dark:border-slate-700">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowOverflowMenu(false);
+                        onSignOut();
+                      }}
+                      className="w-full min-h-[42px] px-2.5 py-2 rounded-xl text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 flex items-center gap-2.5 text-left"
+                    >
+                      <LogOut size={15} className="shrink-0" />
+                      <span>{t.signOut}</span>
                     </button>
                   </div>
-                  {notifications.length === 0 ? (
-                    <p className="text-xs text-slate-500 py-3 text-center">
-                      {language === 'fr' ? 'Aucune notification.' : 'No notifications.'}
-                    </p>
-                  ) : (
-                    <div className="max-h-64 overflow-y-auto space-y-2">
-                      {notifications.slice(0, 8).map((n) => (
-                        <div
-                          key={n.id}
-                          onClick={() => {
-                            if (!n.read) onMarkNotificationRead(n.id);
-                          }}
-                          className={`p-2.5 rounded-lg border text-xs cursor-pointer ${
-                            n.read
-                              ? 'border-slate-200 dark:border-slate-700 opacity-75'
-                              : 'border-indigo-300 dark:border-indigo-700 bg-indigo-50/70 dark:bg-indigo-950/30'
-                          }`}
-                        >
-                          <p className="font-bold">{n.title}</p>
-                          <p className="text-slate-600 dark:text-slate-300 mt-0.5">{n.body}</p>
-                        </div>
-                      ))}
-                    </div>
-                  )}
                 </div>
               )}
             </div>
-
-            <button
-              type="button"
-              onClick={onOpenSupport}
-              className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-              title={t.supportButton}
-            >
-              <LifeBuoy size={18} />
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-              aria-label={t.theme}
-            >
-              {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleLanguage}
-              className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-bold"
-            >
-              {language === 'fr' ? 'FR' : 'EN'}
-            </button>
-
-            <button
-              type="button"
-              onClick={onSignOut}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30"
-            >
-              <LogOut size={14} />
-              <span className="hidden sm:inline">{t.signOut}</span>
-            </button>
           </div>
         </div>
       </header>
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-8 space-y-8">
+      <main className="flex-1 max-w-6xl w-full mx-auto px-3.5 sm:px-6 py-6 sm:py-8 space-y-6 sm:space-y-8">
         {/* Title */}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div className="space-y-1.5">
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+          <div className="space-y-1.5 min-w-0">
+            <h1 className="text-xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white break-words">
               {t.chooseSpaceTitle}
             </h1>
             <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400 max-w-2xl">
@@ -247,7 +349,7 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
             <button
               type="button"
               onClick={() => setCreateModalChoice('menu')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 text-white text-xs sm:text-sm font-bold hover:bg-blue-700 shrink-0 self-start sm:self-auto"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl bg-blue-600 text-white text-xs sm:text-sm font-bold hover:bg-blue-700 shrink-0 w-full sm:w-auto"
             >
               <Plus size={16} />
               {t.createNewSpaceBtn}
@@ -507,8 +609,8 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
       </main>
 
       {createModalChoice && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="w-full max-w-3xl">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
+          <div className="w-full max-w-3xl max-h-[92dvh] overflow-y-auto overscroll-contain rounded-2xl">
             <OnboardingWorkspaceModal
               user={user}
               autonomousProfile={autonomousStudentProfile}

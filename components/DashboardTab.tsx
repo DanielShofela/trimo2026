@@ -282,8 +282,8 @@ const DashboardTab: React.FC<DashboardTabProps> = ({
     return (
       <div key={subject.id} className="flex items-start gap-3">
         <div className="flex-shrink-0 mt-0.5">{icon}</div>
-        <div>
-          <p className="font-semibold text-slate-800 dark:text-slate-200">{subject.name}</p>
+        <div className="min-w-0">
+          <p className="font-semibold text-slate-800 dark:text-slate-200 break-words">{subject.name}</p>
           <p className={`text-sm font-medium ${color}`}>{text}</p>
         </div>
       </div>
@@ -336,10 +336,10 @@ const DashboardTab: React.FC<DashboardTabProps> = ({
               <TrendingUp size={20} />
               {t.gradeEvolutionTitle}
             </h3>
-            <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-200 dark:bg-slate-700 text-sm">
+            <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-200 dark:bg-slate-700 text-xs sm:text-sm max-w-full overflow-x-auto">
               <button
                 onClick={() => setChartScale('10')}
-                className={`px-3 py-1 rounded-md transition-colors font-medium ${
+                className={`px-2.5 sm:px-3 py-1 rounded-md transition-colors font-medium whitespace-nowrap ${
                   chartScale === '10'
                     ? 'bg-white dark:bg-slate-800 shadow text-blue-600 dark:text-blue-400'
                     : 'text-slate-500 dark:text-slate-400 hover:bg-white/60 dark:hover:bg-slate-800/60'
@@ -499,12 +499,12 @@ const DashboardTab: React.FC<DashboardTabProps> = ({
                           {breakdown.map((b) => (
                             <div
                               key={b.component.id}
-                              className="flex justify-between items-center text-slate-600 dark:text-slate-300"
+                              className="flex justify-between items-center gap-2 text-slate-600 dark:text-slate-300"
                             >
-                              <span>
+                              <span className="min-w-0 truncate">
                                 {b.component.name} (coef {b.component.internalCoefficient})
                               </span>
-                              <span className="font-bold tabular-nums">
+                              <span className="font-bold tabular-nums shrink-0">
                                 {b.average !== null ? `${b.average.toFixed(2)}/20` : '—'}
                               </span>
                             </div>
@@ -567,13 +567,13 @@ const DashboardTab: React.FC<DashboardTabProps> = ({
                   return (
                     <div
                       key={ex.id}
-                      className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/40 border dark:border-slate-700 flex items-center justify-between gap-3"
+                      className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/40 border dark:border-slate-700 flex items-center justify-between gap-2.5 sm:gap-3"
                     >
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <p className="text-sm font-bold text-slate-800 dark:text-slate-100 truncate">
                           {ex.title}
                         </p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                           {subj?.name || ''} · {new Date(ex.date).toLocaleDateString()} {ex.startTime}
                           {ex.room ? ` · ${ex.room}` : ''}
                         </p>
@@ -628,17 +628,17 @@ const DashboardTab: React.FC<DashboardTabProps> = ({
                   return (
                     <div
                       key={exam.id}
-                      className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/40 border dark:border-slate-700 flex items-center justify-between gap-3"
+                      className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900/40 border dark:border-slate-700 flex items-center justify-between gap-2.5 sm:gap-3"
                     >
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <p className="text-sm font-bold text-slate-800 dark:text-slate-100 truncate">
                           {exam.title}
                         </p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                           {subj?.name || ''} · {new Date(exam.date).toLocaleDateString()}
                         </p>
                       </div>
-                      <span className="font-bold text-sm tabular-nums px-2.5 py-1 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200">
+                      <span className="font-bold text-sm tabular-nums px-2.5 py-1 rounded shrink-0 bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200">
                         {linkedGrade && typeof linkedGrade.grade === 'number'
                           ? `${linkedGrade.grade}/${linkedGrade.maxGrade}`
                           : exam.attendanceStatus}
@@ -774,13 +774,13 @@ const DashboardTab: React.FC<DashboardTabProps> = ({
                 return (
                   <div
                     key={grade.id}
-                    className={`flex justify-between items-center p-2 rounded-lg ${
+                    className={`flex flex-wrap sm:flex-nowrap justify-between items-center gap-2 p-2 rounded-lg ${
                       isPlanned
                         ? 'bg-slate-100 dark:bg-slate-700/50 border border-dashed border-slate-300 dark:border-slate-600'
                         : ''
                     }`}
                   >
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
                       {subject && (
                         <Icon
                           size={20}
@@ -788,18 +788,18 @@ const DashboardTab: React.FC<DashboardTabProps> = ({
                           className="flex-shrink-0"
                         />
                       )}
-                      <div>
-                        <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-slate-800 dark:text-slate-200 truncate">
                           {isPlanned ? grade.name : subject?.name || t.unknownSubject}
                         </p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                           {isPlanned
                             ? subject?.name || t.unknownSubject
                             : new Date(grade.date).toLocaleDateString()}
                         </p>
                       </div>
                     </div>
-                    {gradeDisplay}
+                    <div className="shrink-0">{gradeDisplay}</div>
                   </div>
                 );
               })

@@ -41,10 +41,10 @@ const HelpSupportSection: React.FC<HelpSupportSectionProps> = ({
       </div>
 
       {/* Contact Support & Version */}
-      <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div className="space-y-1">
+      <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div className="space-y-1 min-w-0">
           <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <LifeBuoy size={16} className="text-indigo-600 dark:text-indigo-400" />
+            <LifeBuoy size={16} className="text-indigo-600 dark:text-indigo-400 shrink-0" />
             {isFr ? 'Contacter l’administration et le support' : 'Contact administration & support'}
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -54,8 +54,8 @@ const HelpSupportSection: React.FC<HelpSupportSectionProps> = ({
           </p>
           <p className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-3 pt-1">
             {globalConfig.registrationContactEmail && (
-              <span className="inline-flex items-center gap-1 font-mono text-slate-700 dark:text-slate-300">
-                <Mail size={12} />
+              <span className="inline-flex items-center gap-1 font-mono text-slate-700 dark:text-slate-300 break-all">
+                <Mail size={12} className="shrink-0" />
                 {globalConfig.registrationContactEmail}
               </span>
             )}
@@ -92,16 +92,16 @@ const HelpSupportSection: React.FC<HelpSupportSectionProps> = ({
                   type="button"
                   onClick={() => setOpenFaq(isOpen ? null : idx)}
                   aria-expanded={isOpen}
-                  className="w-full px-5 py-4 min-h-[44px] text-left flex items-center justify-between gap-3 text-sm font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700/40"
+                  className="w-full px-4 sm:px-5 py-4 min-h-[44px] text-left flex items-center justify-between gap-3 text-sm font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700/40"
                 >
-                  <span>{faq.q}</span>
+                  <span className="min-w-0 text-left">{faq.q}</span>
                   <ChevronDown
                     size={16}
                     className={`shrink-0 transition-transform ${isOpen ? 'rotate-180' : ''}`}
                   />
                 </button>
                 {isOpen && (
-                  <div className="px-5 pb-4 text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                  <div className="px-4 sm:px-5 pb-4 text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                     {faq.a}
                   </div>
                 )}

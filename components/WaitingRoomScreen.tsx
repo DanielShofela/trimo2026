@@ -131,21 +131,21 @@ const WaitingRoomScreen: React.FC<WaitingRoomScreenProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 py-6 px-4 sm:px-6">
-      <div className="max-w-3xl mx-auto space-y-6">
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 py-5 sm:py-6 px-3.5 sm:px-6">
+      <div className="max-w-3xl mx-auto space-y-5 sm:space-y-6">
         {/* Header bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <Logo className="h-8 w-auto text-blue-700 dark:text-blue-400" />
-            <span className="text-xs font-mono text-slate-500">{user.email}</span>
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-center justify-between sm:justify-start gap-2.5 min-w-0">
+            <Logo size="sm" className="shrink-0" />
+            <span className="text-xs font-mono text-slate-500 truncate min-w-0">{user.email}</span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <PWAInstallButton language={language} compactOnMobile />
             {onBackToSpaces && (
               <button
                 type="button"
                 onClick={onBackToSpaces}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 {isFr ? 'Espaces' : 'Workspaces'}
@@ -154,21 +154,21 @@ const WaitingRoomScreen: React.FC<WaitingRoomScreenProps> = ({
             <button
               type="button"
               onClick={onToggleLanguage}
-              className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+              className="px-2.5 py-2 min-h-[40px] rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold"
             >
               {language.toUpperCase()}
             </button>
             <button
               type="button"
               onClick={onToggleTheme}
-              className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+              className="px-2.5 py-2 min-h-[40px] rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold"
             >
               {theme === 'dark' ? 'Clair' : 'Sombre'}
             </button>
             <button
               type="button"
               onClick={() => signOut(auth)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-lg border border-slate-300 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               <LogOut className="w-3.5 h-3.5" />
               {isFr ? 'Déconnexion' : 'Sign out'}
@@ -177,7 +177,7 @@ const WaitingRoomScreen: React.FC<WaitingRoomScreenProps> = ({
         </div>
 
         {/* Main Validation Card */}
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8 space-y-6">
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-8 space-y-5 sm:space-y-6">
           <div className="flex items-start gap-4">
             <div
               className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 ${

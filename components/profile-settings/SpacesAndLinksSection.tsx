@@ -97,14 +97,14 @@ const SpacesAndLinksSection: React.FC<SpacesAndLinksSectionProps> = ({
             return (
               <div
                 key={prof.id}
-                className="p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+                className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
               >
-                <div className="flex items-start gap-3">
+                <div className="flex items-start gap-3 min-w-0">
                   <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
                     <GraduationCap size={20} />
                   </div>
-                  <div>
-                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white break-words">
                       {t.myStudentSpace} · {prof.firstName} {prof.lastName}
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -140,14 +140,14 @@ const SpacesAndLinksSection: React.FC<SpacesAndLinksSectionProps> = ({
             return (
               <div
                 key={fam.familyId}
-                className="p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+                className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
               >
-                <div className="flex items-start gap-3">
+                <div className="flex items-start gap-3 min-w-0">
                   <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
                     <Users size={20} />
                   </div>
-                  <div>
-                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white break-words">
                       {fam.familyName}
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -179,13 +179,13 @@ const SpacesAndLinksSection: React.FC<SpacesAndLinksSectionProps> = ({
           })}
 
           {familyLinks.length === 0 && familyChildProfiles.length > 0 && (
-            <div className="p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-              <div className="flex items-start gap-3">
+            <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="flex items-start gap-3 min-w-0">
                 <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
                   <Users size={20} />
                 </div>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white break-words">
                     {t.myParentSpace}
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
@@ -208,14 +208,14 @@ const SpacesAndLinksSection: React.FC<SpacesAndLinksSectionProps> = ({
           {schoolLinks.map((sch) => (
             <div
               key={sch.schoolId}
-              className="p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+              className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
             >
-              <div className="flex items-start gap-3">
+              <div className="flex items-start gap-3 min-w-0">
                 <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
                   <Building2 size={20} />
                 </div>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white break-words">
                     {sch.schoolName}
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -238,13 +238,13 @@ const SpacesAndLinksSection: React.FC<SpacesAndLinksSectionProps> = ({
           ))}
 
           {platformPrivilege?.isOperator && (
-            <div className="p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-              <div className="flex items-start gap-3">
+            <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="flex items-start gap-3 min-w-0">
                 <div className="w-10 h-10 rounded-xl bg-slate-900 dark:bg-indigo-600 text-white flex items-center justify-center shrink-0">
                   <ShieldCheck size={20} />
                 </div>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white break-words">
                     {t.superAdminEntry}
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">

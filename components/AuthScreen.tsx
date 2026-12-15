@@ -110,22 +110,25 @@ const AuthScreen: React.FC<AuthScreenProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 flex flex-col justify-between p-4 sm:p-8">
-      <div className="max-w-5xl w-full mx-auto flex flex-wrap justify-between items-center gap-3">
-        <Logo size="md" />
-        <div className="flex items-center gap-2 sm:gap-3">
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 flex flex-col justify-between p-3.5 sm:p-8">
+      <div className="max-w-5xl w-full mx-auto flex flex-wrap justify-between items-center gap-2 sm:gap-3">
+        <Logo size="sm" className="sm:hidden" />
+        <Logo size="md" className="hidden sm:inline-flex" />
+        <div className="flex items-center gap-1.5 sm:gap-3">
           <PWAInstallButton t={t} compactOnMobile />
           <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-200 dark:bg-slate-800">
             <button
+              type="button"
               onClick={() => setTheme('light')}
-              className={`p-1.5 rounded-md ${theme === 'light' ? 'bg-white shadow text-slate-900' : 'text-slate-500'}`}
+              className={`p-2 sm:p-1.5 rounded-md ${theme === 'light' ? 'bg-white shadow text-slate-900' : 'text-slate-500'}`}
               aria-label={t.lightTheme}
             >
               <Sun size={16} />
             </button>
             <button
+              type="button"
               onClick={() => setTheme('dark')}
-              className={`p-1.5 rounded-md ${theme === 'dark' ? 'bg-slate-700 shadow text-white' : 'text-slate-500'}`}
+              className={`p-2 sm:p-1.5 rounded-md ${theme === 'dark' ? 'bg-slate-700 shadow text-white' : 'text-slate-500'}`}
               aria-label={t.darkTheme}
             >
               <Moon size={16} />
@@ -133,14 +136,16 @@ const AuthScreen: React.FC<AuthScreenProps> = ({
           </div>
           <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-200 dark:bg-slate-800 text-xs font-medium">
             <button
+              type="button"
               onClick={() => setLanguage('fr')}
-              className={`px-2 py-1 rounded-md ${language === 'fr' ? 'bg-white dark:bg-slate-700 shadow text-blue-600 dark:text-blue-400' : 'text-slate-500'}`}
+              className={`px-2.5 py-1.5 sm:px-2 sm:py-1 rounded-md ${language === 'fr' ? 'bg-white dark:bg-slate-700 shadow text-blue-600 dark:text-blue-400' : 'text-slate-500'}`}
             >
               FR
             </button>
             <button
+              type="button"
               onClick={() => setLanguage('en')}
-              className={`px-2 py-1 rounded-md ${language === 'en' ? 'bg-white dark:bg-slate-700 shadow text-blue-600 dark:text-blue-400' : 'text-slate-500'}`}
+              className={`px-2.5 py-1.5 sm:px-2 sm:py-1 rounded-md ${language === 'en' ? 'bg-white dark:bg-slate-700 shadow text-blue-600 dark:text-blue-400' : 'text-slate-500'}`}
             >
               EN
             </button>
@@ -148,7 +153,7 @@ const AuthScreen: React.FC<AuthScreenProps> = ({
         </div>
       </div>
 
-      <div className="max-w-md w-full mx-auto my-8 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-6 sm:p-8">
+      <div className="max-w-md w-full mx-auto my-6 sm:my-8 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 sm:p-8">
         {unverifiedUser ? (
           <div className="space-y-4 text-center">
             <div className="mx-auto w-12 h-12 rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-300 flex items-center justify-center">

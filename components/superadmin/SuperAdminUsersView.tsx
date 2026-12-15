@@ -190,7 +190,7 @@ const SuperAdminUsersView: React.FC<SuperAdminUsersViewProps> = ({
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">
             {isFr ? 'Répertoire global des utilisateurs' : 'Global User Directory'}
           </h2>
@@ -201,21 +201,21 @@ const SuperAdminUsersView: React.FC<SuperAdminUsersViewProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="relative">
+        <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+          <div className="relative w-full sm:w-auto flex-1 sm:flex-initial">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={isFr ? 'Nom, e-mail ou UID...' : 'Name, email, or UID...'}
-              className="pl-9 pr-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+              className="w-full sm:w-56 pl-9 pr-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
             />
           </div>
           <select
             value={filter}
             onChange={(e) => setFilter(e.target.value as RoleFilter)}
-            className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+            className="w-full sm:w-auto px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
           >
             <option value="all">{isFr ? 'Tous les profils' : 'All Profiles'}</option>
             <option value="platform_operators">
@@ -234,7 +234,7 @@ const SuperAdminUsersView: React.FC<SuperAdminUsersViewProps> = ({
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
         <div className="xl:col-span-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+            <table className="w-full min-w-[640px] text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   <th className="py-3 px-4">{isFr ? 'Identité' : 'Identity'}</th>
@@ -346,7 +346,7 @@ const SuperAdminUsersView: React.FC<SuperAdminUsersViewProps> = ({
         </div>
 
         {/* User Inspector Panel */}
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-4">
           {!selectedUser ? (
             <div className="py-10 text-center text-slate-400 text-sm">
               <ShieldCheck className="w-8 h-8 mx-auto mb-2 opacity-60" />
@@ -356,12 +356,12 @@ const SuperAdminUsersView: React.FC<SuperAdminUsersViewProps> = ({
             </div>
           ) : (
             <>
-              <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 break-words">
                   {selectedUser.account.displayName}
                 </h3>
-                <p className="text-xs text-slate-500">{selectedUser.email || '—'}</p>
-                <p className="text-[11px] font-mono text-slate-400 mt-0.5">
+                <p className="text-xs text-slate-500 break-all">{selectedUser.email || '—'}</p>
+                <p className="text-[11px] font-mono text-slate-400 mt-0.5 break-all">
                   UID: {selectedUser.account.uid}
                 </p>
               </div>
@@ -385,8 +385,8 @@ const SuperAdminUsersView: React.FC<SuperAdminUsersViewProps> = ({
                       key={link.schoolId}
                       className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-2 text-xs"
                     >
-                      <div>
-                        <div className="font-semibold text-slate-800 dark:text-slate-200">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-slate-800 dark:text-slate-200 break-words">
                           {link.schoolName}
                         </div>
                         <div className="text-slate-500">{link.role}</div>
@@ -425,8 +425,8 @@ const SuperAdminUsersView: React.FC<SuperAdminUsersViewProps> = ({
                       key={link.familyId}
                       className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-2 text-xs"
                     >
-                      <div>
-                        <div className="font-semibold text-slate-800 dark:text-slate-200">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-slate-800 dark:text-slate-200 break-words">
                           {link.familyName}
                         </div>
                         <div className="text-slate-500">{link.role}</div>
@@ -471,7 +471,7 @@ const SuperAdminUsersView: React.FC<SuperAdminUsersViewProps> = ({
       </div>
 
       {/* Pending Invitations Management */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5">
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2">
             <KeyRound className="w-4 h-4 text-indigo-500" />
@@ -487,7 +487,7 @@ const SuperAdminUsersView: React.FC<SuperAdminUsersViewProps> = ({
           </p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="w-full min-w-[560px] text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase">
                   <th className="py-2 pr-3">Type</th>

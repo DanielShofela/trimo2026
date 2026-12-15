@@ -161,7 +161,7 @@ const SuperAdminConfigView: React.FC<SuperAdminConfigViewProps> = ({
         {/* Platform Settings Form */}
         <form
           onSubmit={(e) => void handleSaveConfig(e)}
-          className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4"
+          className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-4"
         >
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -201,7 +201,7 @@ const SuperAdminConfigView: React.FC<SuperAdminConfigViewProps> = ({
                   disabled={!canManageConfig}
                   value={form.brandColor}
                   onChange={(e) => setForm({ ...form, brandColor: e.target.value })}
-                  className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-xs"
+                  className="min-w-0 flex-1 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-xs"
                 />
               </div>
             </div>
@@ -287,7 +287,7 @@ const SuperAdminConfigView: React.FC<SuperAdminConfigViewProps> = ({
             <label className="block text-xs font-medium text-slate-500 mb-1.5">
               {isFr ? 'Langues disponibles' : 'Enabled Languages'}
             </label>
-            <div className="flex items-center gap-4 text-sm">
+            <div className="flex flex-wrap items-center gap-4 text-sm">
               {(['fr', 'en'] as Language[]).map((lang) => (
                 <label key={lang} className="flex items-center gap-2 cursor-pointer">
                   <input
@@ -305,7 +305,7 @@ const SuperAdminConfigView: React.FC<SuperAdminConfigViewProps> = ({
 
           <div className="space-y-2.5 pt-2 border-t border-slate-200 dark:border-slate-800 text-sm">
             <label className="flex items-center justify-between gap-3 cursor-pointer">
-              <div>
+              <div className="min-w-0">
                 <div className="font-medium text-slate-800 dark:text-slate-200">
                   {isFr
                     ? 'Validation manuelle des nouvelles écoles'
@@ -327,7 +327,7 @@ const SuperAdminConfigView: React.FC<SuperAdminConfigViewProps> = ({
             </label>
 
             <label className="flex items-center justify-between gap-3 cursor-pointer">
-              <div>
+              <div className="min-w-0">
                 <div className="font-medium text-slate-800 dark:text-slate-200">
                   {isFr ? 'Inscriptions autonomes activées' : 'Allow autonomous registration'}
                 </div>
@@ -349,7 +349,7 @@ const SuperAdminConfigView: React.FC<SuperAdminConfigViewProps> = ({
             </label>
 
             <label className="flex items-center justify-between gap-3 cursor-pointer">
-              <div>
+              <div className="min-w-0">
                 <div className="font-medium text-slate-800 dark:text-slate-200">
                   {isFr
                     ? 'Module Offres & Abonnements (pré-architecture)'
@@ -545,7 +545,7 @@ const SuperAdminConfigView: React.FC<SuperAdminConfigViewProps> = ({
             />
           </div>
 
-          <div className="flex items-center justify-between pt-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
             {savedNotice ? (
               <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600">
                 <Check className="w-4 h-4" />
@@ -571,7 +571,7 @@ const SuperAdminConfigView: React.FC<SuperAdminConfigViewProps> = ({
         </form>
 
         {/* Global Announcements Manager */}
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-4">
           <div className="flex items-center gap-2">
             <Megaphone className="w-4 h-4 text-indigo-500" />
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -597,7 +597,7 @@ const SuperAdminConfigView: React.FC<SuperAdminConfigViewProps> = ({
               placeholder={isFr ? 'Message diffusé aux espaces ciblés...' : 'Message content...'}
               className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
             />
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <select
                 disabled={!canManageAnnouncements}
                 value={annAudience}
@@ -644,8 +644,8 @@ const SuperAdminConfigView: React.FC<SuperAdminConfigViewProps> = ({
                   key={ann.id}
                   className="rounded-lg border border-slate-200 dark:border-slate-800 p-3 flex items-start justify-between gap-2 text-xs"
                 >
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Bell className="w-3.5 h-3.5 text-indigo-500" />
                       <span className="font-semibold text-slate-900 dark:text-slate-100">
                         {ann.title}

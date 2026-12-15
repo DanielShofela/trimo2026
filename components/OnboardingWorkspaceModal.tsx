@@ -99,9 +99,9 @@ const OnboardingWorkspaceModal: React.FC<OnboardingWorkspaceModalProps> = ({
   };
 
   return (
-    <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-6 sm:p-8 max-w-3xl mx-auto">
-      <div className="flex items-start justify-between gap-4 mb-6">
-        <div>
+    <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 sm:p-8 max-w-3xl mx-auto">
+      <div className="flex items-start justify-between gap-3 sm:gap-4 mb-6">
+        <div className="min-w-0">
           {choice !== 'menu' && (
             <button
               type="button"
@@ -122,7 +122,7 @@ const OnboardingWorkspaceModal: React.FC<OnboardingWorkspaceModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+            className="p-2 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 min-w-[40px] min-h-[40px] flex items-center justify-center shrink-0"
             aria-label={t.closeBtn}
           >
             <X size={20} />

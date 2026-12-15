@@ -23,9 +23,9 @@ const Step: React.FC<StepProps> = ({ isComplete, title, description, buttonText,
   const Icon = isComplete ? CheckCircle : Circle;
   return (
     <div className={`p-4 rounded-lg flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 transition-all duration-300 ${isComplete ? 'bg-green-50 dark:bg-green-900/30' : 'bg-slate-100 dark:bg-slate-700/50'}`}>
-      <div className="flex items-start gap-4">
+      <div className="flex items-start gap-3 sm:gap-4 min-w-0">
         <Icon size={24} className={`mt-1 flex-shrink-0 ${isComplete ? 'text-green-500' : 'text-slate-400'}`} />
-        <div>
+        <div className="min-w-0">
           <h4 className={`font-bold ${isComplete ? 'text-green-800 dark:text-green-200' : 'text-slate-800 dark:text-slate-200'}`}>{title}</h4>
           <p className={`text-sm ${isComplete ? 'text-green-700 dark:text-green-300' : 'text-slate-600 dark:text-slate-400'}`}>{description}</p>
         </div>
@@ -34,7 +34,7 @@ const Step: React.FC<StepProps> = ({ isComplete, title, description, buttonText,
         <button
           onClick={onClick}
           disabled={isDisabled}
-          className="flex-shrink-0 flex items-center justify-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg font-semibold hover:bg-blue-700 transition-colors disabled:bg-slate-400 disabled:cursor-not-allowed self-end sm:self-center"
+          className="flex-shrink-0 flex items-center justify-center gap-2 bg-blue-600 text-white px-4 py-2.5 min-h-[44px] rounded-lg font-semibold hover:bg-blue-700 transition-colors disabled:bg-slate-400 disabled:cursor-not-allowed w-full sm:w-auto sm:self-center"
         >
           {buttonText}
           <ArrowRight size={16} />

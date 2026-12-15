@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AcademicRegulationRecord,
   EvaluationType,
@@ -172,6 +172,19 @@ const ExamsTab: React.FC<ExamsTabProps> = ({
 
   // Week/Month cursor dates
   const [cursorDate, setCursorDate] = useState(() => new Date());
+
+  useEffect(() => {
+    if (!isExamFormOpen && !publishingExam && !isRegulationModalOpen) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsExamFormOpen(false);
+        setPublishingExam(null);
+        setIsRegulationModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [isExamFormOpen, publishingExam, isRegulationModalOpen]);
 
   // Exam Form state
   const [title, setTitle] = useState('');
@@ -606,7 +619,7 @@ const ExamsTab: React.FC<ExamsTabProps> = ({
         </div>
 
         {/* View Selector Tabs */}
-        <div className="flex flex-wrap items-center gap-1.5 mt-5 p-1 rounded-lg bg-slate-100 dark:bg-slate-900/60 w-fit">
+        <div className="flex flex-wrap items-center gap-1.5 mt-5 p-1 rounded-lg bg-slate-100 dark:bg-slate-900/60 w-full sm:w-fit max-w-full overflow-x-auto">
           {(
             [
               { id: 'list', label: isFr ? 'Liste' : 'List', icon: List },
@@ -898,51 +911,55 @@ const ExamsTab: React.FC<ExamsTabProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-semibold text-slate-500">
-                {(isFr
-                  ? ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim']
-                  : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-                ).map((d) => (
-                  <div key={d} className="py-1">
-                    {d}
+              <div className="overflow-x-auto -mx-1 px-1 pb-1">
+                <div className="min-w-[540px] space-y-1.5">
+                  <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-semibold text-slate-500">
+                    {(isFr
+                      ? ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim']
+                      : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+                    ).map((d) => (
+                      <div key={d} className="py-1">
+                        {d}
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
-              <div className="grid grid-cols-7 gap-1.5">
-                {monthDays.map((cell, idx) => {
-                  const dayExams = cell.iso
-                    ? examSessions.filter((ex) => ex.date === cell.iso)
-                    : [];
-                  return (
-                    <div
-                      key={idx}
-                      className={`min-h-[76px] p-1.5 rounded-lg border text-xs ${
-                        cell.iso
-                          ? 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/30'
-                          : 'border-transparent'
-                      }`}
-                    >
-                      {cell.dayNum && (
-                        <>
-                          <span className="font-bold text-slate-600 dark:text-slate-300">
-                            {cell.dayNum}
-                          </span>
-                          <div className="mt-1 space-y-1">
-                            {dayExams.map((ex) => (
-                              <div
-                                key={ex.id}
-                                className="px-1 py-0.5 rounded bg-indigo-600 text-white text-[10px] truncate"
-                                title={`${ex.startTime} — ${ex.title}`}
-                              >
-                                {ex.title}
+                  <div className="grid grid-cols-7 gap-1.5">
+                    {monthDays.map((cell, idx) => {
+                      const dayExams = cell.iso
+                        ? examSessions.filter((ex) => ex.date === cell.iso)
+                        : [];
+                      return (
+                        <div
+                          key={idx}
+                          className={`min-h-[76px] p-1.5 rounded-lg border text-xs ${
+                            cell.iso
+                              ? 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/30'
+                              : 'border-transparent'
+                          }`}
+                        >
+                          {cell.dayNum && (
+                            <>
+                              <span className="font-bold text-slate-600 dark:text-slate-300">
+                                {cell.dayNum}
+                              </span>
+                              <div className="mt-1 space-y-1">
+                                {dayExams.map((ex) => (
+                                  <div
+                                    key={ex.id}
+                                    className="px-1 py-0.5 rounded bg-indigo-600 text-white text-[10px] truncate"
+                                    title={`${ex.startTime} — ${ex.title}`}
+                                  >
+                                    {ex.title}
+                                  </div>
+                                ))}
                               </div>
-                            ))}
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  );
-                })}
+                            </>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             </div>
           )}
@@ -1193,7 +1210,7 @@ const ExamsTab: React.FC<ExamsTabProps> = ({
               </select>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-semibold mb-1">
                   {isFr ? 'Moyenne CC (/20)' : 'Current CC Avg (/20)'}
@@ -1223,7 +1240,7 @@ const ExamsTab: React.FC<ExamsTabProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <div>
                 <label className="block text-xs font-semibold mb-1">CC (%)</label>
                 <input
@@ -1301,10 +1318,14 @@ const ExamsTab: React.FC<ExamsTabProps> = ({
 
       {/* Modal: Schedule / Edit Exam */}
       {isExamFormOpen && !isReadOnly && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-2 sm:p-4 overflow-y-auto"
+          onClick={() => setIsExamFormOpen(false)}
+        >
           <form
             onSubmit={handleExamSubmit}
-            className="w-full max-w-2xl bg-white dark:bg-slate-800 rounded-2xl p-5 sm:p-6 shadow-2xl border dark:border-slate-700 space-y-4 my-6"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-2xl max-h-[92dvh] sm:max-h-[90dvh] overflow-y-auto overscroll-contain bg-white dark:bg-slate-800 rounded-t-2xl sm:rounded-2xl p-4 sm:p-6 shadow-2xl border dark:border-slate-700 space-y-4"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-lg">
@@ -1488,7 +1509,7 @@ const ExamsTab: React.FC<ExamsTabProps> = ({
                 </select>
               </div>
 
-              <div className="grid grid-cols-3 gap-2 sm:col-span-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:col-span-2">
                 <div>
                   <label className="block text-xs font-semibold mb-1">
                     {isFr ? 'Barème' : 'Max Grade'}
@@ -1564,10 +1585,14 @@ const ExamsTab: React.FC<ExamsTabProps> = ({
 
       {/* Modal: Publish Exam Result / Attendance */}
       {publishingExam && !isReadOnly && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-2 sm:p-4 overflow-y-auto"
+          onClick={() => setPublishingExam(null)}
+        >
           <form
             onSubmit={handlePublishSubmit}
-            className="w-full max-w-md bg-white dark:bg-slate-800 rounded-2xl p-5 shadow-2xl border dark:border-slate-700 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md max-h-[92dvh] sm:max-h-[90dvh] overflow-y-auto overscroll-contain bg-white dark:bg-slate-800 rounded-t-2xl sm:rounded-2xl p-4 sm:p-5 shadow-2xl border dark:border-slate-700 space-y-4"
           >
             <h3 className="font-bold text-base">
               {isFr ? 'Résultat & présence — ' : 'Result & Attendance — '}
@@ -1659,8 +1684,14 @@ const ExamsTab: React.FC<ExamsTabProps> = ({
 
       {/* Modal: Regulation & UE Builder */}
       {isRegulationModalOpen && !isReadOnly && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="w-full max-w-2xl bg-white dark:bg-slate-800 rounded-2xl p-5 sm:p-6 shadow-2xl border dark:border-slate-700 space-y-6 my-6">
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-2 sm:p-4 overflow-y-auto"
+          onClick={() => setIsRegulationModalOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-2xl max-h-[92dvh] sm:max-h-[90dvh] overflow-y-auto overscroll-contain bg-white dark:bg-slate-800 rounded-t-2xl sm:rounded-2xl p-4 sm:p-6 shadow-2xl border dark:border-slate-700 space-y-6"
+          >
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-lg">
                 {isFr ? 'Règlement académique & Unités d’Enseignement (UE)' : 'Academic Rules & Teaching Units'}

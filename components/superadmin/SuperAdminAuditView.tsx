@@ -38,7 +38,7 @@ const SuperAdminAuditView: React.FC<SuperAdminAuditViewProps> = ({ language, sna
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">
             {isFr ? 'Journal d’audit immuable' : 'Immutable Security Audit Log'}
           </h2>
@@ -49,21 +49,21 @@ const SuperAdminAuditView: React.FC<SuperAdminAuditViewProps> = ({ language, sna
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="relative">
+        <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+          <div className="relative w-full sm:w-auto flex-1 sm:flex-initial">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={isFr ? 'Action, acteur, ressource, motif...' : 'Action, actor, resource...'}
-              className="pl-9 pr-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+              className="w-full sm:w-56 pl-9 pr-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
             />
           </div>
           <select
             value={roleFilter}
             onChange={(e) => setRoleFilter(e.target.value)}
-            className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+            className="w-full sm:w-auto px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
           >
             <option value="all">{isFr ? 'Tous les rôles' : 'All Actor Roles'}</option>
             {uniqueRoles.map((r) => (
@@ -77,7 +77,7 @@ const SuperAdminAuditView: React.FC<SuperAdminAuditViewProps> = ({ language, sna
 
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
+          <table className="w-full min-w-[680px] text-left border-collapse">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 <th className="py-3 px-4">{isFr ? 'Date & Heure' : 'Timestamp'}</th>

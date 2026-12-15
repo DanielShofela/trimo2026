@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, GitBranch, Search, Wrench } from 'lucide-react';
 import { AcademicProfile, Language } from '../../types';
 import {
@@ -36,6 +36,15 @@ const SuperAdminAffiliationsView: React.FC<SuperAdminAffiliationsViewProps> = ({
   const [statusVal, setStatusVal] = useState<'active' | 'archived'>('active');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!editingProfile) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) setEditingProfile(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editingProfile, busy]);
 
   const canManageUsers =
     privilege.role === 'root_owner' || privilege.permissions.includes('manage_users');
@@ -188,7 +197,7 @@ const SuperAdminAffiliationsView: React.FC<SuperAdminAffiliationsViewProps> = ({
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">
             {isFr ? 'Supervision des familles & affiliations' : 'Families & Affiliations Graph'}
           </h2>
@@ -199,21 +208,21 @@ const SuperAdminAffiliationsView: React.FC<SuperAdminAffiliationsViewProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="relative">
+        <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+          <div className="relative w-full sm:w-auto flex-1 sm:flex-initial">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={isFr ? 'Élève, école, famille...' : 'Student, school, family...'}
-              className="pl-9 pr-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+              className="w-full sm:w-56 pl-9 pr-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
             />
           </div>
           <select
             value={diagFilter}
             onChange={(e) => setDiagFilter(e.target.value as 'all' | 'issues_only')}
-            className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+            className="w-full sm:w-auto px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
           >
             <option value="all">{isFr ? 'Tous les dossiers' : 'All Profiles'}</option>
             <option value="issues_only">
@@ -225,7 +234,7 @@ const SuperAdminAffiliationsView: React.FC<SuperAdminAffiliationsViewProps> = ({
 
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
+          <table className="w-full min-w-[680px] text-left border-collapse">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 <th className="py-3 px-4">{isFr ? 'Profil Élève Unique' : 'Unique Academic Profile'}</th>
@@ -364,14 +373,18 @@ const SuperAdminAffiliationsView: React.FC<SuperAdminAffiliationsViewProps> = ({
 
       {/* Audited Affiliation Repair Modal */}
       {editingProfile && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4">
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/70 backdrop-blur-sm p-0 sm:p-4"
+          onClick={() => !busy && setEditingProfile(null)}
+        >
           <form
             onSubmit={(e) => void submitRepair(e)}
-            className="w-full max-w-lg rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-t-2xl sm:rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-4 sm:p-5 space-y-4 max-h-[92dvh] sm:max-h-[90dvh] overflow-y-auto overscroll-contain"
           >
-            <div className="flex items-center gap-2">
-              <GitBranch className="w-5 h-5 text-indigo-500" />
-              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+            <div className="flex items-center gap-2 min-w-0">
+              <GitBranch className="w-5 h-5 text-indigo-500 shrink-0" />
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 break-words">
                 {isFr ? 'Corriger l’affiliation académique' : 'Repair Academic Affiliation'} —{' '}
                 {editingProfile.firstName} {editingProfile.lastName}
               </h3>
@@ -467,18 +480,18 @@ const SuperAdminAffiliationsView: React.FC<SuperAdminAffiliationsViewProps> = ({
               </div>
             </div>
 
-            <div className="flex justify-end gap-2 pt-2">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setEditingProfile(null)}
-                className="px-4 py-2 rounded-lg text-sm text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="w-full sm:w-auto min-h-[44px] px-4 py-2 rounded-lg text-sm text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 {isFr ? 'Annuler' : 'Cancel'}
               </button>
               <button
                 type="submit"
                 disabled={busy || reason.trim().length < 3}
-                className="px-4 py-2 rounded-lg text-sm font-semibold bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-50"
+                className="w-full sm:w-auto min-h-[44px] px-4 py-2 rounded-lg text-sm font-semibold bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-50"
               >
                 {isFr ? 'Enregistrer & Journaliser' : 'Save & Audit'}
               </button>

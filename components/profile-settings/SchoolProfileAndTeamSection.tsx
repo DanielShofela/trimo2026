@@ -192,7 +192,7 @@ const SchoolProfileAndTeamSection: React.FC<SchoolProfileAndTeamSectionProps> = 
             <select
               value={activeLink.schoolId}
               onChange={(e) => setSelectedSchoolId(e.target.value)}
-              className="px-3 py-2 min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm font-semibold"
+              className="w-full sm:w-auto max-w-full px-3 py-2 min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm font-semibold"
             >
               {schoolLinks.map((s) => (
                 <option key={s.schoolId} value={s.schoolId}>
@@ -238,10 +238,10 @@ const SchoolProfileAndTeamSection: React.FC<SchoolProfileAndTeamSectionProps> = 
 
       {/* School Metadata Card */}
       <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 rounded-2xl overflow-hidden">
-        <div className="p-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-700/80">
-          <div className="flex items-center gap-2.5">
-            <Building2 size={18} className="text-indigo-600 dark:text-indigo-400" />
-            <h3 className="text-base font-bold text-slate-900 dark:text-white">
+        <div className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-700/80">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Building2 size={18} className="text-indigo-600 dark:text-indigo-400 shrink-0" />
+            <h3 className="text-base font-bold text-slate-900 dark:text-white break-words">
               {school?.name || activeLink.schoolName}
             </h3>
           </div>
@@ -265,7 +265,7 @@ const SchoolProfileAndTeamSection: React.FC<SchoolProfileAndTeamSectionProps> = 
         </div>
 
         {isEditingSchool && isSchoolAdmin ? (
-          <form onSubmit={(e) => void handleSaveSchool(e)} className="p-5 space-y-4">
+          <form onSubmit={(e) => void handleSaveSchool(e)} className="p-4 sm:p-5 space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
@@ -363,7 +363,7 @@ const SchoolProfileAndTeamSection: React.FC<SchoolProfileAndTeamSectionProps> = 
 
       {/* Team Members */}
       <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 rounded-2xl overflow-hidden">
-        <div className="p-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-700/80">
+        <div className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-700/80">
           <div>
             <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
               <Users size={17} className="text-indigo-600 dark:text-indigo-400" />
@@ -388,7 +388,7 @@ const SchoolProfileAndTeamSection: React.FC<SchoolProfileAndTeamSectionProps> = 
         {showAddStaff && isSchoolAdmin && (
           <form
             onSubmit={(e) => void handleAddStaff(e)}
-            className="p-5 bg-slate-50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-700/80 flex flex-col sm:flex-row gap-2.5"
+            className="p-4 sm:p-5 bg-slate-50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-700/80 flex flex-col sm:flex-row gap-2.5"
           >
             <select
               value={staffRole}
@@ -405,7 +405,7 @@ const SchoolProfileAndTeamSection: React.FC<SchoolProfileAndTeamSectionProps> = 
               placeholder={isFr ? 'Adresse e-mail professionnelle' : 'Staff email address'}
               value={staffEmail}
               onChange={(e) => setStaffEmail(e.target.value)}
-              className="flex-1 px-3 py-2 min-h-[44px] border border-slate-300 dark:border-slate-600 rounded-xl bg-white dark:bg-slate-800 text-sm"
+              className="min-w-0 flex-1 px-3 py-2 min-h-[44px] border border-slate-300 dark:border-slate-600 rounded-xl bg-white dark:bg-slate-800 text-sm"
             />
             <button
               type="submit"
@@ -425,7 +425,7 @@ const SchoolProfileAndTeamSection: React.FC<SchoolProfileAndTeamSectionProps> = 
                 key={m.uid}
                 className="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-sm"
               >
-                <div>
+                <div className="min-w-0">
                   <p className="font-semibold text-slate-900 dark:text-slate-100">
                     {m.displayName}
                     {isSelf && (
@@ -511,8 +511,8 @@ const SchoolProfileAndTeamSection: React.FC<SchoolProfileAndTeamSectionProps> = 
               {isFr ? 'Ajouts en attente de première connexion' : 'Pending first-login grants'}
             </p>
             {pendingStaffGrants.map((g) => (
-              <div key={g.id} className="flex items-center justify-between text-xs py-1">
-                <span className="font-mono">
+              <div key={g.id} className="flex flex-wrap items-center justify-between gap-2 text-xs py-1">
+                <span className="font-mono break-all min-w-0">
                   {g.targetEmail} · {g.roleToGrant}
                 </span>
                 <button

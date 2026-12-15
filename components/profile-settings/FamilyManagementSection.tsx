@@ -409,7 +409,7 @@ const FamilyManagementSection: React.FC<FamilyManagementSectionProps> = ({
           <select
             value={activeFamily?.familyId || ''}
             onChange={(e) => setSelectedFamilyId(e.target.value)}
-            className="px-3.5 py-2 min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm font-semibold"
+            className="w-full sm:w-auto max-w-full px-3.5 py-2 min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm font-semibold"
           >
             {familyLinks.map((f) => (
               <option key={f.familyId} value={f.familyId}>
@@ -421,28 +421,28 @@ const FamilyManagementSection: React.FC<FamilyManagementSectionProps> = ({
       </div>
 
       {/* Summary KPI strip */}
-      <div className="grid grid-cols-3 gap-3">
-        <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 rounded-2xl p-4">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+      <div className="grid grid-cols-3 gap-2 sm:gap-3">
+        <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 rounded-2xl p-3 sm:p-4 min-w-0">
+          <p className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
             {ps.childrenCount}
           </p>
-          <p className="text-2xl font-bold text-slate-900 dark:text-white mt-1 tabular-nums">
+          <p className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white mt-1 tabular-nums">
             {childProfiles.length}
           </p>
         </div>
-        <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 rounded-2xl p-4">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+        <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 rounded-2xl p-3 sm:p-4 min-w-0">
+          <p className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
             {ps.parentsCount}
           </p>
-          <p className="text-2xl font-bold text-slate-900 dark:text-white mt-1 tabular-nums">
+          <p className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white mt-1 tabular-nums">
             {familyMembers.length}
           </p>
         </div>
-        <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 rounded-2xl p-4">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+        <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 rounded-2xl p-3 sm:p-4 min-w-0">
+          <p className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
             {ps.pendingCount}
           </p>
-          <p className="text-2xl font-bold text-slate-900 dark:text-white mt-1 tabular-nums">
+          <p className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white mt-1 tabular-nums">
             {pendingOnlyGrants.length}
           </p>
         </div>
@@ -461,7 +461,7 @@ const FamilyManagementSection: React.FC<FamilyManagementSectionProps> = ({
                 maxLength={160}
                 value={familyNameDraft}
                 onChange={(e) => setFamilyNameDraft(e.target.value)}
-                className="flex-1 min-w-[200px] px-3 py-2 min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-semibold"
+                className="flex-1 min-w-0 w-full sm:w-auto sm:min-w-[200px] px-3 py-2 min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-semibold"
               />
               <button
                 type="submit"
@@ -536,8 +536,8 @@ const FamilyManagementSection: React.FC<FamilyManagementSectionProps> = ({
 
       {/* SECTION 1: CHILDREN */}
       <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 rounded-2xl overflow-hidden">
-        <div className="p-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-700/80">
-          <div>
+        <div className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-700/80">
+          <div className="min-w-0">
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
               {isFr ? 'Gestion des enfants' : 'Children profiles'}
             </h3>
@@ -565,7 +565,7 @@ const FamilyManagementSection: React.FC<FamilyManagementSectionProps> = ({
         {showAddChild && canManageFamily && (
           <form
             onSubmit={(e) => void handleAddChild(e)}
-            className="p-5 bg-slate-50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-700/80 flex flex-col sm:flex-row gap-2.5"
+            className="p-4 sm:p-5 bg-slate-50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-700/80 flex flex-col sm:flex-row gap-2.5"
           >
             <input
               type="text"
@@ -573,7 +573,7 @@ const FamilyManagementSection: React.FC<FamilyManagementSectionProps> = ({
               value={childFirst}
               onChange={(e) => setChildFirst(e.target.value)}
               required
-              className="flex-1 px-3 py-2 min-h-[44px] border border-slate-300 dark:border-slate-600 rounded-xl bg-white dark:bg-slate-800 text-sm"
+              className="min-w-0 flex-1 px-3 py-2 min-h-[44px] border border-slate-300 dark:border-slate-600 rounded-xl bg-white dark:bg-slate-800 text-sm"
             />
             <input
               type="text"
@@ -581,7 +581,7 @@ const FamilyManagementSection: React.FC<FamilyManagementSectionProps> = ({
               value={childLast}
               onChange={(e) => setChildLast(e.target.value)}
               required
-              className="flex-1 px-3 py-2 min-h-[44px] border border-slate-300 dark:border-slate-600 rounded-xl bg-white dark:bg-slate-800 text-sm"
+              className="min-w-0 flex-1 px-3 py-2 min-h-[44px] border border-slate-300 dark:border-slate-600 rounded-xl bg-white dark:bg-slate-800 text-sm"
             />
             <div className="flex gap-2">
               <button
@@ -623,11 +623,11 @@ const FamilyManagementSection: React.FC<FamilyManagementSectionProps> = ({
               const isActive = activeChildProfileId === child.id;
 
               return (
-                <div key={child.id} className="p-5 space-y-3">
+                <div key={child.id} className="p-4 sm:p-5 space-y-3">
                   <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
                     <div className="space-y-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-base font-bold text-slate-900 dark:text-white">
+                        <span className="text-base font-bold text-slate-900 dark:text-white break-words">
                           {child.firstName} {child.lastName}
                         </span>
                         {isActive && (
@@ -636,7 +636,7 @@ const FamilyManagementSection: React.FC<FamilyManagementSectionProps> = ({
                           </span>
                         )}
                       </div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                      <p className="text-xs text-slate-500 dark:text-slate-400 break-words">
                         {formatOwnerTypeLabel(child.managementOwnerType, language)}
                         {child.className ? ` · ${ps.classLabel} : ${child.className}` : ''}
                         {child.schoolId ? ` · ${ps.schoolLabel} : ${child.schoolId}` : ''}
@@ -797,7 +797,7 @@ const FamilyManagementSection: React.FC<FamilyManagementSectionProps> = ({
                             ? 'E-mail du compte élève (ex. eleve@exemple.com)'
                             : 'Student email address'
                         }
-                        className="flex-1 px-3 py-2 min-h-[44px] rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm"
+                        className="min-w-0 flex-1 px-3 py-2 min-h-[44px] rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-sm"
                       />
                       <div className="flex gap-2">
                         <button
@@ -827,10 +827,10 @@ const FamilyManagementSection: React.FC<FamilyManagementSectionProps> = ({
       {/* SECTION 2: PARENTS & PENDING GRANTS */}
       {activeFamily && (
         <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 rounded-2xl overflow-hidden">
-          <div className="p-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-700/80">
-            <div>
+          <div className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-700/80">
+            <div className="min-w-0">
               <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <Users size={17} className="text-emerald-600 dark:text-emerald-400" />
+                <Users size={17} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
                 {isFr ? 'Gestion des parents' : 'Parents & guardians'}
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -857,7 +857,7 @@ const FamilyManagementSection: React.FC<FamilyManagementSectionProps> = ({
           {showAddParent && canManageFamily && (
             <form
               onSubmit={(e) => void handleDirectAddParent(e)}
-              className="p-5 bg-slate-50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-700/80 space-y-3"
+              className="p-4 sm:p-5 bg-slate-50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-700/80 space-y-3"
             >
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <input
@@ -924,7 +924,7 @@ const FamilyManagementSection: React.FC<FamilyManagementSectionProps> = ({
                     key={member.uid}
                     className="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 text-sm"
                   >
-                    <div>
+                    <div className="min-w-0">
                       <p className="font-semibold text-slate-900 dark:text-slate-100">
                         {member.displayName}
                         {isSelf && (
@@ -991,8 +991,8 @@ const FamilyManagementSection: React.FC<FamilyManagementSectionProps> = ({
                     key={grant.id}
                     className="p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs"
                   >
-                    <div>
-                      <p className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                    <div className="min-w-0">
+                      <p className="font-mono font-semibold text-slate-900 dark:text-slate-100 break-all">
                         {grant.targetEmail}
                         <span className="font-sans font-normal text-slate-500">
                           {' '}

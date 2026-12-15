@@ -343,8 +343,8 @@ const SecuritySection: React.FC<SecuritySectionProps> = ({
 
       {/* Auth Providers & Google Link */}
       <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 rounded-2xl divide-y divide-slate-200 dark:divide-slate-700/80">
-        <div className="p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div>
+        <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="min-w-0">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
               {isFr ? 'Connexion Google' : 'Google Sign-In'}
             </h3>
@@ -386,9 +386,9 @@ const SecuritySection: React.FC<SecuritySectionProps> = ({
           )}
         </div>
 
-        <div className="p-5 space-y-4">
+        <div className="p-4 sm:p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-            <div>
+            <div className="min-w-0">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <KeyRound size={15} />
                 {isFr ? 'Mot de passe' : 'Password'}
@@ -456,8 +456,8 @@ const SecuritySection: React.FC<SecuritySectionProps> = ({
         </div>
 
         {/* Security Status & Active Session */}
-        <div className="p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div className="space-y-1 text-xs text-slate-600 dark:text-slate-300">
+        <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="space-y-1 text-xs text-slate-600 dark:text-slate-300 min-w-0">
             <p className="font-semibold text-sm text-slate-900 dark:text-white flex items-center gap-1.5">
               <MailCheck size={15} className="text-emerald-600 dark:text-emerald-400" />
               {user.emailVerified
@@ -487,7 +487,7 @@ const SecuritySection: React.FC<SecuritySectionProps> = ({
 
       {/* Active Break-Glass Support Sessions if any */}
       {activeBreakGlassSessions.length > 0 && (
-        <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 rounded-2xl p-5 space-y-3">
+        <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 rounded-2xl p-4 sm:p-5 space-y-3">
           <h3 className="text-sm font-bold text-amber-900 dark:text-amber-200 flex items-center gap-2">
             <ShieldAlert size={16} />
             {t.breakGlassBannerTitle}
@@ -497,7 +497,7 @@ const SecuritySection: React.FC<SecuritySectionProps> = ({
               key={session.id}
               className="flex flex-wrap items-center justify-between gap-2 text-xs text-amber-800 dark:text-amber-300"
             >
-              <span>
+              <span className="min-w-0 break-words">
                 {session.actorName} · {session.reason}
               </span>
               <button
@@ -519,9 +519,9 @@ const SecuritySection: React.FC<SecuritySectionProps> = ({
       )}
 
       {/* Account Deletion / Closure */}
-      <div className="bg-white dark:bg-slate-800 border border-rose-200 dark:border-rose-900/60 rounded-2xl p-5 space-y-4">
+      <div className="bg-white dark:bg-slate-800 border border-rose-200 dark:border-rose-900/60 rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div>
+          <div className="min-w-0">
             <h3 className="text-sm font-bold text-rose-700 dark:text-rose-400 flex items-center gap-1.5">
               <AlertTriangle size={15} />
               {isFr ? 'Suppression ou fermeture du compte' : 'Delete or close account'}
@@ -571,7 +571,7 @@ const SecuritySection: React.FC<SecuritySectionProps> = ({
                     ? 'Afin de préserver les bulletins scolaires et l’audit, envoyez une demande sécurisée au support TRIMO.'
                     : 'To preserve academic records and audit logs, submit a verified closure request to TRIMO support.'}
                 </p>
-                <div className="flex justify-end gap-2">
+                <div className="flex flex-wrap justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => setShowDeleteFlow(false)}
@@ -626,7 +626,7 @@ const SecuritySection: React.FC<SecuritySectionProps> = ({
                   )}
                 </div>
 
-                <div className="flex justify-end gap-2">
+                <div className="flex flex-wrap justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => setShowDeleteFlow(false)}

@@ -150,7 +150,7 @@ const SuperAdminSchoolsView: React.FC<SuperAdminSchoolsViewProps> = ({
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">
             {isFr ? 'Gestion des établissements' : 'School Governance'}
           </h2>
@@ -161,21 +161,21 @@ const SuperAdminSchoolsView: React.FC<SuperAdminSchoolsViewProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="relative">
+        <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+          <div className="relative w-full sm:w-auto flex-1 sm:flex-initial">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={isFr ? 'Nom, ID ou UID admin...' : 'Name, ID, or owner UID...'}
-              className="pl-9 pr-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="w-full sm:w-56 pl-9 pr-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
           </div>
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as 'all' | SchoolStatus)}
-            className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100"
+            className="w-full sm:w-auto px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100"
           >
             <option value="all">{isFr ? 'Tous statuts' : 'All statuses'}</option>
             <option value="pending_approval">pending_approval</option>
@@ -191,7 +191,7 @@ const SuperAdminSchoolsView: React.FC<SuperAdminSchoolsViewProps> = ({
         {/* Table */}
         <div className="xl:col-span-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+            <table className="w-full min-w-[640px] text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   <th className="py-3 px-4">{isFr ? 'Établissement' : 'School'}</th>
@@ -348,7 +348,7 @@ const SuperAdminSchoolsView: React.FC<SuperAdminSchoolsViewProps> = ({
         </div>
 
         {/* Detail Drawer/Panel */}
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5">
           {!selectedSchool ? (
             <div className="py-12 text-center text-slate-400">
               <Building2 className="w-8 h-8 mx-auto mb-2 opacity-60" />
@@ -360,12 +360,12 @@ const SuperAdminSchoolsView: React.FC<SuperAdminSchoolsViewProps> = ({
             </div>
           ) : (
             <div className="space-y-4">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 break-words">
                     {selectedSchool.name}
                   </h3>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-slate-500 break-all">
                     ID: {selectedSchool.id} · {selectedSchool.academicYear}
                   </p>
                 </div>

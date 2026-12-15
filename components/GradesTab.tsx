@@ -689,8 +689,8 @@ const GradesTab: React.FC<GradesTabProps> = ({
 
                   {/* Mobile */}
                   <div className="sm:hidden">
-                    <div className="flex justify-between items-start">
-                      <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap justify-between items-start gap-2">
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
                         {subject && (
                           <SubjectIcon
                             size={20}
@@ -698,8 +698,8 @@ const GradesTab: React.FC<GradesTabProps> = ({
                             className="flex-shrink-0"
                           />
                         )}
-                        <div>
-                          <span className="font-medium text-slate-800 dark:text-slate-200 block">
+                        <div className="min-w-0">
+                          <span className="font-medium text-slate-800 dark:text-slate-200 block break-words">
                             {isPlanned ? grade.name : subject?.name || t.unknownSubject}
                           </span>
                           {component && (
@@ -709,7 +709,7 @@ const GradesTab: React.FC<GradesTabProps> = ({
                           )}
                         </div>
                       </div>
-                      {gradeDisplay}
+                      <div className="shrink-0">{gradeDisplay}</div>
                     </div>
                     <div className="flex justify-between items-end mt-2">
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
@@ -759,17 +759,17 @@ const GradesTab: React.FC<GradesTabProps> = ({
       <div className="flex flex-wrap gap-4 justify-between items-center mb-6">
         <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">{t.myGrades}</h2>
         {!isReadOnly && !isFormOpen && subjects.length > 0 && activePeriodId && (
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2 w-full sm:w-auto">
             <button
               onClick={() => openForm(true)}
-              className="flex items-center gap-2 bg-blue-500 text-white px-4 py-2 rounded-lg font-semibold hover:bg-blue-600 transition-colors"
+              className="flex items-center justify-center gap-2 bg-blue-500 text-white px-3.5 py-2 min-h-[40px] rounded-lg text-sm font-semibold hover:bg-blue-600 transition-colors flex-1 sm:flex-initial"
             >
               <Target size={18} />
               {t.planEvaluation}
             </button>
             <button
               onClick={() => openForm(false)}
-              className="flex items-center gap-2 bg-green-500 text-white px-4 py-2 rounded-lg font-semibold hover:bg-green-600 transition-colors"
+              className="flex items-center justify-center gap-2 bg-green-500 text-white px-3.5 py-2 min-h-[40px] rounded-lg text-sm font-semibold hover:bg-green-600 transition-colors flex-1 sm:flex-initial"
             >
               <Plus size={18} />
               {t.addGrade}
@@ -904,9 +904,9 @@ const GradesTab: React.FC<GradesTabProps> = ({
             )}
 
             <div
-              className={`col-span-3 sm:col-span-2 ${
-                isPlanning && !editingGrade ? 'col-span-6 sm:col-span-3' : ''
-              }`}
+              className={
+                isPlanning && !editingGrade ? 'col-span-6 sm:col-span-3' : 'col-span-3 sm:col-span-2'
+              }
             >
               <label htmlFor="maxGrade" className="block text-sm font-medium mb-1">
                 {t.maxGradeInputPlaceholder}

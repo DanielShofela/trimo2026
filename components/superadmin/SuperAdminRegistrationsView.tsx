@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   CheckCircle2,
@@ -72,6 +72,15 @@ const SuperAdminRegistrationsView: React.FC<SuperAdminRegistrationsViewProps> = 
     url: string;
   } | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
+
+  useEffect(() => {
+    if (!previewAttachment) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPreviewAttachment(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [previewAttachment]);
 
   const counts = useMemo(() => {
     return {
@@ -243,7 +252,7 @@ const SuperAdminRegistrationsView: React.FC<SuperAdminRegistrationsViewProps> = 
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">
             {isFr ? 'Validation des inscriptions' : 'Registration Validation'}
           </h2>
@@ -355,7 +364,7 @@ const SuperAdminRegistrationsView: React.FC<SuperAdminRegistrationsViewProps> = 
         </div>
 
         {/* Right Detail Panel */}
-        <div className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-5">
+        <div className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-5">
           {!selected ? (
             <div className="py-16 text-center text-xs text-slate-400">
               {isFr
@@ -365,29 +374,29 @@ const SuperAdminRegistrationsView: React.FC<SuperAdminRegistrationsViewProps> = 
           ) : (
             <>
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
-                <div>
-                  <div className="text-xs font-mono text-indigo-600 dark:text-indigo-400">
+                <div className="min-w-0">
+                  <div className="text-xs font-mono text-indigo-600 dark:text-indigo-400 break-all">
                     {selected.referenceCode} · {selected.profileType.toUpperCase()}
                   </div>
-                  <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100 mt-0.5">
+                  <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100 mt-0.5 break-words">
                     {getApplicantDisplayTitle(selected)}
                   </h3>
-                  <div className="text-xs text-slate-500 mt-0.5">
+                  <div className="text-xs text-slate-500 mt-0.5 break-all">
                     {selected.applicantEmail} ·{' '}
                     {new Date(timestampToMillis(selected.createdAt) || Date.now()).toLocaleDateString(
                       isFr ? 'fr-FR' : 'en-US'
                     )}
                   </div>
                 </div>
-                <span className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 text-xs font-bold">
+                <span className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 text-xs font-bold shrink-0">
                   {selected.status}
                 </span>
               </div>
 
               {/* Submitted Structured Details */}
-              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/30 p-4 text-xs space-y-2">
+              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/30 p-3.5 sm:p-4 text-xs space-y-2">
                 {selected.profileType === 'student' && selected.studentPayload && (
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div>
                       <span className="text-slate-400">{isFr ? 'Naissance:' : 'DOB:'}</span>{' '}
                       <strong>{selected.studentPayload.birthDate}</strong>{' '}
@@ -405,13 +414,13 @@ const SuperAdminRegistrationsView: React.FC<SuperAdminRegistrationsViewProps> = 
                       <span className="text-slate-400">{isFr ? 'Classe:' : 'Class:'}</span>{' '}
                       <strong>{selected.studentPayload.classOrLevel}</strong> ({selected.studentPayload.academicYear})
                     </div>
-                    <div className="col-span-2">
+                    <div className="sm:col-span-2">
                       <span className="text-slate-400">{isFr ? 'Affiliation:' : 'Affiliation:'}</span>{' '}
                       <strong>{selected.studentPayload.affiliationMode}</strong>
                       {selected.studentPayload.inviteCodeHint ? ` · ${selected.studentPayload.inviteCodeHint}` : ''}
                     </div>
                     {selected.studentPayload.isMinor && (
-                      <div className="col-span-2 pt-1 border-t border-slate-200 dark:border-slate-800">
+                      <div className="sm:col-span-2 pt-1 border-t border-slate-200 dark:border-slate-800 break-words">
                         <span className="text-amber-600 font-semibold">
                           {isFr ? 'Responsable légal:' : 'Legal guardian:'}
                         </span>{' '}
@@ -423,7 +432,7 @@ const SuperAdminRegistrationsView: React.FC<SuperAdminRegistrationsViewProps> = 
 
                 {selected.profileType === 'parent' && selected.parentPayload && (
                   <div className="space-y-2">
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <div>
                         <span className="text-slate-400">{isFr ? 'Téléphone:' : 'Phone:'}</span>{' '}
                         <strong>{selected.parentPayload.phone}</strong>
@@ -457,7 +466,7 @@ const SuperAdminRegistrationsView: React.FC<SuperAdminRegistrationsViewProps> = 
                 )}
 
                 {selected.profileType === 'school' && selected.schoolPayload && (
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div>
                       <span className="text-slate-400">{isFr ? 'Type:' : 'Type:'}</span>{' '}
                       <strong>{selected.schoolPayload.schoolType}</strong>
@@ -673,26 +682,32 @@ const SuperAdminRegistrationsView: React.FC<SuperAdminRegistrationsViewProps> = 
 
       {/* Inline Attachment Preview Modal (no window.open) */}
       {previewAttachment && (
-        <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-3xl w-full max-h-[88vh] flex flex-col overflow-hidden">
-            <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-              <div className="text-sm font-bold truncate">
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/75 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setPreviewAttachment(null)}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-2xl sm:rounded-2xl max-w-3xl w-full max-h-[92dvh] sm:max-h-[88vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 sm:px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <div className="text-sm font-bold truncate min-w-0">
                 {previewAttachment.att.fileName}
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 <a
                   href={previewAttachment.url}
                   download={previewAttachment.att.fileName}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="px-3 py-1 rounded bg-indigo-600 text-white text-xs font-semibold"
+                  className="px-3 py-1.5 rounded bg-indigo-600 text-white text-xs font-semibold"
                 >
                   {isFr ? 'Télécharger' : 'Download'}
                 </a>
                 <button
                   type="button"
                   onClick={() => setPreviewAttachment(null)}
-                  className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800"
+                  className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800"
                 >
                   <X className="w-4 h-4" />
                 </button>

@@ -85,10 +85,26 @@
     html {
       scrollbar-width: thin;
       scrollbar-color: #cbd5e1 #f8fafc;
+      overflow-x: clip;
+      max-width: 100%;
+    }
+
+    body {
+      overflow-x: clip;
+      max-width: 100%;
+      -webkit-tap-highlight-color: transparent;
     }
 
     html.dark {
       scrollbar-color: #475569 #0f172a;
+    }
+
+    button,
+    a,
+    select,
+    input,
+    textarea {
+      touch-action: manipulation;
     }
   </style>
 
