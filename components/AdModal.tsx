@@ -56,7 +56,7 @@ const AdModal: React.FC<AdModalProps> = ({ isOpen, onDiscover, onDismiss, t }) =
             {t.adCloseButton}
           </button>
           <a
-            href="https://chronoflow01.netlify.app/"
+            href="https://chronoflow26.netlify.app/"
             target="_blank"
             rel="noopener noreferrer"
             onClick={onDiscover}
