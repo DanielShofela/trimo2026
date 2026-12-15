@@ -1,4 +1,4 @@
-import { User } from 'firebase/auth';
+import { deleteUser, updateProfile, User } from 'firebase/auth';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import {
   collection,
@@ -24,6 +24,7 @@ import {
   AccessMode,
   AccountDirectoryEntry,
   AccountFamilyLink,
+  AccountPrivatePii,
   AccountProfile,
   AccountSchoolLink,
   ConsentStatus,
@@ -4114,3 +4115,267 @@ export async function activatePendingEmailGrantsForUser(
     activatedGrants,
   };
 }
+
+export function subscribePendingEmailGrantsForUser(
+  user: User,
+  onPendingIds: (grantIds: string[]) => void
+): Unsubscribe {
+  if (!user?.uid || !user.email || !user.emailVerified) {
+    return () => {};
+  }
+  const cleanEmail = normalizeEmail(user.email);
+  if (!isValidEmailAddress(cleanEmail)) {
+    return () => {};
+  }
+
+  return onSnapshot(
+    query(
+      collection(db, 'pendingEmailGrants'),
+      where('targetEmail', '==', cleanEmail),
+      where('status', '==', 'pending'),
+      limit(40)
+    ),
+    (snap) => {
+      if (!snap.empty) {
+        onPendingIds(snap.docs.map((d) => d.id));
+      }
+    },
+    () => {
+      // Non-fatal: fallback initial activation already runs on sign-in
+    }
+  );
+}
+
+export function subscribeStudentOwnProfileChanges(
+  uid: string,
+  onChange: () => void
+): Unsubscribe {
+  if (!uid) return () => {};
+  let firstSnapshot = true;
+  return onSnapshot(
+    query(
+      collection(db, 'academicProfiles'),
+      where('studentAccountUid', '==', uid),
+      limit(20)
+    ),
+    () => {
+      if (firstSnapshot) {
+        firstSnapshot = false;
+        return;
+      }
+      onChange();
+    },
+    () => {
+      // Non-fatal fallback
+    }
+  );
+}
+
+export function subscribeFamilyChildrenChanges(
+  familyIds: string[],
+  onChange: () => void
+): Unsubscribe {
+  const cleanIds = Array.from(new Set(familyIds.filter(Boolean))).slice(0, 20);
+  if (cleanIds.length === 0) return () => {};
+  const unsubs = cleanIds.map((familyId) => {
+    let firstSnapshot = true;
+    return onSnapshot(
+      query(collection(db, 'families', familyId, 'children'), limit(50)),
+      () => {
+        if (firstSnapshot) {
+          firstSnapshot = false;
+          return;
+        }
+        onChange();
+      },
+      () => {
+        // Non-fatal fallback
+      }
+    );
+  });
+  return () => {
+    unsubs.forEach((u) => u());
+  };
+}
+
+// =============================================================================
+// PROFILE & SETTINGS MANAGEMENT
+// =============================================================================
+export function subscribeAccountPrivatePii(
+  uid: string,
+  onPii: (pii: AccountPrivatePii | null) => void
+): Unsubscribe {
+  if (!uid) return () => {};
+  return onSnapshot(
+    doc(db, 'accounts', uid, 'private', 'pii'),
+    (snap) => {
+      onPii(snap.exists() ? (snap.data() as AccountPrivatePii) : null);
+    },
+    () => {
+      onPii(null);
+    }
+  );
+}
+
+export async function updateAccountPrivatePii(
+  uid: string,
+  patch: { phone?: string; consentStatus?: ConsentStatus }
+): Promise<void> {
+  const path = `accounts/${uid}/private/pii`;
+  const cleanPatch: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+  if (typeof patch.phone === 'string') {
+    cleanPatch.phone = patch.phone.trim().slice(0, 32);
+  }
+  if (patch.consentStatus) {
+    cleanPatch.consentStatus = patch.consentStatus;
+  }
+  try {
+    await updateDoc(doc(db, 'accounts', uid, 'private', 'pii'), cleanPatch);
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateSelfDisplayName(
+  user: User,
+  displayName: string,
+  accountStatus: AccountProfile['accountStatus'] = 'active'
+): Promise<string> {
+  const clean = displayName.trim().slice(0, 120);
+  if (!clean) {
+    throw new Error('INVALID_DISPLAY_NAME');
+  }
+  await updateProfile(user, { displayName: clean }).catch(() => null);
+  await updateAccountPreferences(user.uid, { displayName: clean });
+  await syncAccountDirectoryEntry(user, clean, accountStatus);
+  return clean;
+}
+
+export async function updateAcademicProfileMetadata(
+  profileId: string,
+  patch: { firstName?: string; lastName?: string; className?: string | null }
+): Promise<void> {
+  const payload: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+  if (typeof patch.firstName === 'string') {
+    const cleanFirst = patch.firstName.trim().slice(0, 80);
+    if (!cleanFirst) throw new Error('INVALID_NAME');
+    payload.firstName = cleanFirst;
+  }
+  if (typeof patch.lastName === 'string') {
+    const cleanLast = patch.lastName.trim().slice(0, 80);
+    if (!cleanLast) throw new Error('INVALID_NAME');
+    payload.lastName = cleanLast;
+  }
+  if (patch.className !== undefined) {
+    payload.className = patch.className ? patch.className.trim().slice(0, 100) : null;
+  }
+  try {
+    await updateDoc(doc(db, 'academicProfiles', profileId), payload);
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.UPDATE, `academicProfiles/${profileId}`);
+  }
+}
+
+export async function updateFamilyName(
+  uid: string,
+  familyId: string,
+  familyName: string
+): Promise<void> {
+  const clean = familyName.trim().slice(0, 160);
+  if (!clean) throw new Error('INVALID_NAME');
+  try {
+    await updateDoc(doc(db, 'families', familyId), {
+      name: clean,
+      updatedAt: serverTimestamp(),
+    });
+    await updateDoc(doc(db, 'accounts', uid, 'familyLinks', familyId), {
+      familyName: clean,
+    }).catch(() => null);
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.UPDATE, `families/${familyId}`);
+  }
+}
+
+export async function updateSchoolProfileDetails(
+  uid: string,
+  schoolId: string,
+  patch: { name?: string; academicYear?: string; pedagogicalMode?: PedagogicalMode }
+): Promise<void> {
+  const payload: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+  if (typeof patch.name === 'string') {
+    const cleanName = patch.name.trim().slice(0, 160);
+    if (!cleanName) throw new Error('INVALID_NAME');
+    payload.name = cleanName;
+  }
+  if (typeof patch.academicYear === 'string') {
+    const cleanYear = patch.academicYear.trim().slice(0, 30);
+    if (!cleanYear) throw new Error('INVALID_YEAR');
+    payload.academicYear = cleanYear;
+  }
+  if (patch.pedagogicalMode) {
+    payload.pedagogicalMode = patch.pedagogicalMode;
+  }
+  try {
+    await updateDoc(doc(db, 'schools', schoolId), payload);
+    if (typeof payload.name === 'string') {
+      await updateDoc(doc(db, 'accounts', uid, 'schoolLinks', schoolId), {
+        schoolName: payload.name,
+      }).catch(() => null);
+    }
+  } catch (error) {
+    handleFirestoreError(auth, error, OperationType.UPDATE, `schools/${schoolId}`);
+  }
+}
+
+export function subscribeSchoolProfileOverview(
+  schoolId: string,
+  onSchool: (school: School | null) => void,
+  onMembers: (members: SchoolMember[]) => void,
+  onPendingGrants: (grants: PendingEmailGrant[]) => void
+): Unsubscribe {
+  const unsubSchool = onSnapshot(
+    doc(db, 'schools', schoolId),
+    (snap) => {
+      onSchool(snap.exists() ? ({ id: snap.id, ...(snap.data() as Omit<School, 'id'>) }) : null);
+    },
+    () => onSchool(null)
+  );
+  const unsubMembers = onSnapshot(
+    query(collection(db, 'schools', schoolId, 'members'), limit(100)),
+    (snap) => {
+      onMembers(snap.docs.map((d) => d.data() as SchoolMember));
+    },
+    () => onMembers([])
+  );
+  const unsubGrants = subscribeSchoolPendingGrants(schoolId, onPendingGrants);
+  return () => {
+    unsubSchool();
+    unsubMembers();
+    unsubGrants();
+  };
+}
+
+export async function executeSelfAccountDeletion(
+  user: User,
+  autonomousProfileIds: string[] = []
+): Promise<void> {
+  if (user.email) {
+    const cleanEmail = normalizeEmail(user.email);
+    if (isValidEmailAddress(cleanEmail)) {
+      const emailHash = await hashEmailForDirectory(cleanEmail);
+      await deleteDoc(doc(db, 'accountDirectory', emailHash)).catch(() => null);
+    }
+  }
+  for (const profileId of autonomousProfileIds) {
+    await deleteDoc(doc(db, 'academicProfiles', profileId)).catch(() => null);
+  }
+  await deleteUser(user);
+}
+
+

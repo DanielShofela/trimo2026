@@ -44,6 +44,8 @@ import SuperAdminRolesView from './SuperAdminRolesView';
 import SuperAdminConfigView from './SuperAdminConfigView';
 import Logo from '../Logo';
 import PWAInstallButton from '../PWAInstallButton';
+import UserAvatarBadge from '../UserAvatarTrigger';
+import { ProfileSettingsCategory } from '../profile-settings/ProfileSettingsWorkspace';
 import SuperAdminSupportView from './SuperAdminSupportView';
 import SuperAdminAuditView from './SuperAdminAuditView';
 import InvitationDashboardPanel from '../InvitationDashboardPanel';
@@ -71,6 +73,7 @@ interface SuperAdminConsoleProps {
   onToggleLanguage: () => void;
   onToggleTheme: () => void;
   onExitConsole: () => void;
+  onOpenProfileSettings?: (category?: ProfileSettingsCategory) => void;
 }
 
 const EMPTY_SNAPSHOT: PlatformSnapshot = {
@@ -99,6 +102,7 @@ const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   onToggleLanguage,
   onToggleTheme,
   onExitConsole,
+  onOpenProfileSettings,
 }) => {
   const t = translations[language];
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -378,12 +382,25 @@ const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
         </nav>
 
         <div className="p-4 border-t border-slate-800 space-y-3">
-          <div className="rounded-lg bg-slate-800/70 p-2.5 text-xs space-y-1">
-            <div className="font-semibold text-white truncate">{displayName}</div>
-            <div className="text-[11px] text-indigo-300 font-medium">
-              {t.superAdmin.roles[privilege.role]}
+          <button
+            type="button"
+            onClick={() => onOpenProfileSettings?.('personal')}
+            className="w-full text-left rounded-lg bg-slate-800/70 hover:bg-slate-800 p-2.5 text-xs flex items-center gap-2.5 transition-colors"
+            title={t.profileSettings?.title || 'Mon profil et paramètres'}
+          >
+            <UserAvatarBadge
+              displayName={displayName}
+              email={user.email}
+              photoURL={user.photoURL}
+              size="sm"
+            />
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="font-semibold text-white truncate">{displayName}</div>
+              <div className="text-[11px] text-indigo-300 font-medium truncate">
+                {t.superAdmin.roles[privilege.role]}
+              </div>
             </div>
-          </div>
+          </button>
           <button
             type="button"
             onClick={onExitConsole}
@@ -446,6 +463,23 @@ const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
             >
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
+
+            {onOpenProfileSettings && (
+              <button
+                type="button"
+                onClick={() => onOpenProfileSettings('personal')}
+                className="p-1 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                title={t.profileSettings?.title || 'Mon profil et paramètres'}
+                aria-label={t.profileSettings?.title || 'Mon profil et paramètres'}
+              >
+                <UserAvatarBadge
+                  displayName={displayName}
+                  email={user.email}
+                  photoURL={user.photoURL}
+                  size="sm"
+                />
+              </button>
+            )}
           </div>
         </header>
 

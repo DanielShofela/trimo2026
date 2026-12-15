@@ -25,6 +25,7 @@ import {
   SystemAnnouncement,
   TeachingUnit,
   Theme,
+  ThemePreference,
   WorkspaceSpace,
 } from './types';
 import DashboardTab from './components/DashboardTab';
@@ -41,8 +42,11 @@ import AuthScreen from './components/AuthScreen';
 import OnboardingWorkspaceModal from './components/OnboardingWorkspaceModal';
 import SpaceSelectionScreen from './components/SpaceSelectionScreen';
 import SchoolWorkspace from './components/SchoolWorkspace';
-import ParentWorkspaceBar from './components/ParentWorkspaceBar';
-import StudentParentsBar from './components/StudentParentsBar';
+import UserAvatarBadge from './components/UserAvatarTrigger';
+import ProfileSettingsWorkspace, {
+  ProfileSettingsCategory,
+} from './components/profile-settings/ProfileSettingsWorkspace';
+import { resolveEffectiveTheme } from './src/domain/profileSettingsHelpers';
 import PWAInstallButton from './components/PWAInstallButton';
 import OfflineIndicator from './components/OfflineIndicator';
 import SuperAdminConsole from './components/superadmin/SuperAdminConsole';
@@ -82,6 +86,9 @@ import {
   subscribeAcademicProfileData,
   subscribeAccountLinks,
   subscribeAccountProfile,
+  subscribeFamilyChildrenChanges,
+  subscribePendingEmailGrantsForUser,
+  subscribeStudentOwnProfileChanges,
   syncTemplatesToStudentProfile,
   updateAccountConsent,
   updateAccountPreferences,
@@ -127,10 +134,12 @@ import {
   Moon,
   Plus,
   RefreshCw,
+  Settings,
   ShieldAlert,
   ShieldCheck,
   Sun,
   Upload,
+  User as UserIcon,
   Users,
   Wrench,
   X,
@@ -152,10 +161,24 @@ const App: React.FC = () => {
     const saved = localStorage.getItem('trimo_language');
     return saved === 'en' || saved === 'fr' ? saved : 'fr';
   });
-  const [theme, setTheme] = useState<Theme>(() => {
-    const savedTheme = localStorage.getItem('theme');
-    return savedTheme === 'dark' || savedTheme === 'light' ? savedTheme : 'light';
+  const [themePreference, setThemePreference] = useState<ThemePreference>(() => {
+    const savedPref = localStorage.getItem('trimo_theme_preference');
+    if (savedPref === 'light' || savedPref === 'dark' || savedPref === 'system') {
+      return savedPref;
+    }
+    const legacy = localStorage.getItem('theme');
+    return legacy === 'dark' || legacy === 'light' ? legacy : 'light';
   });
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() =>
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-color-scheme: dark)').matches
+  );
+  const theme: Theme = useMemo(
+    () => resolveEffectiveTheme(themePreference, systemPrefersDark),
+    [themePreference, systemPrefersDark]
+  );
+
   const [consentStatus, setConsentStatus] = useState<ConsentStatus>(() => {
     const saved = localStorage.getItem('consentStatus');
     return saved === 'granted' || saved === 'denied' ? saved : 'pending';
@@ -198,9 +221,13 @@ const App: React.FC = () => {
 
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isSpaceMenuOpen, setIsSpaceMenuOpen] = useState(false);
+  const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [isAdModalOpen, setIsAdModalOpen] = useState(false);
   const [showChronoFlowFab, setShowChronoFlowFab] = useState<boolean>(() => {
     return localStorage.getItem('showChronoFlowFab') === 'true';
+  });
+  const [gradeAlertsEnabled, setGradeAlertsEnabled] = useState<boolean>(() => {
+    return localStorage.getItem('trimo_grade_alerts') !== 'false';
   });
 
   // Super Admin route & platform governance states
@@ -218,6 +245,14 @@ const App: React.FC = () => {
   const [myNotifications, setMyNotifications] = useState<PlatformNotification[]>([]);
   const [isNotifDropdownOpen, setIsNotifDropdownOpen] = useState(false);
 
+  // Profile & Settings dedicated view
+  const [isProfileSettingsOpen, setIsProfileSettingsOpen] = useState(false);
+  const [profileSettingsCategory, setProfileSettingsCategory] =
+    useState<ProfileSettingsCategory>('personal');
+  const [profileReturnSource, setProfileReturnSource] = useState<
+    'workspace' | 'space_selection' | 'super_admin'
+  >('space_selection');
+
   // Strict Auth -> Space Selection -> Workspace routing
   const [activeView, setActiveView] = useState<'space_selection' | 'workspace'>(() => {
     if (window.location.pathname.startsWith('/invite')) {
@@ -228,6 +263,7 @@ const App: React.FC = () => {
 
   const menuRef = useRef<HTMLDivElement>(null);
   const spaceMenuRef = useRef<HTMLDivElement>(null);
+  const userMenuRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
   const isInitialGradesCheck = useRef(true);
 
@@ -266,12 +302,23 @@ const App: React.FC = () => {
     };
   }, []);
 
+  // Listen for OS color-scheme changes when 'system' theme preference is active
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => setSystemPrefersDark(e.matches);
+    setSystemPrefersDark(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
   // Apply theme
   useEffect(() => {
     const root = window.document.documentElement;
     root.classList.toggle('dark', theme === 'dark');
     localStorage.setItem('theme', theme);
-  }, [theme]);
+    localStorage.setItem('trimo_theme_preference', themePreference);
+  }, [theme, themePreference]);
 
   useEffect(() => {
     localStorage.setItem('trimo_language', language);
@@ -310,8 +357,45 @@ const App: React.FC = () => {
     }
 
     let active = true;
+    let accountReady = false;
+    let grantActivationInFlight = false;
+    let grantActivationQueued = false;
     setLinksReady(false);
     setPrivilegeReady(false);
+
+    const runAutoGrantSync = async () => {
+      if (!active || !accountReady) {
+        grantActivationQueued = true;
+        return;
+      }
+      if (grantActivationInFlight) {
+        grantActivationQueued = true;
+        return;
+      }
+      grantActivationInFlight = true;
+      try {
+        do {
+          grantActivationQueued = false;
+          const grantRes = await activatePendingEmailGrantsForUser(authUser);
+          if (!active) return;
+          if (grantRes.activatedCount > 0) {
+            void refreshProfilesRef.current();
+            if (gradeAlertsEnabled) {
+              setNoticeBanner(
+                language === 'en'
+                  ? `${grantRes.activatedCount} new shared space(s) automatically added to your account.`
+                  : `${grantRes.activatedCount} nouvel(aux) espace(s) partagé(s) ajouté(s) automatiquement à votre compte.`
+              );
+              setTimeout(() => setNoticeBanner(null), 6000);
+            }
+          }
+        } while (grantActivationQueued && active);
+      } catch {
+        // ignore transient errors; listener retries on next change
+      } finally {
+        grantActivationInFlight = false;
+      }
+    };
 
     void (async () => {
       try {
@@ -321,19 +405,14 @@ const App: React.FC = () => {
         if (acc.preferredLanguage === 'en' || acc.preferredLanguage === 'fr') {
           setLanguage(acc.preferredLanguage);
         }
-        if (acc.theme === 'dark' || acc.theme === 'light') {
-          setTheme(acc.theme);
+        if (
+          (acc.theme === 'dark' || acc.theme === 'light') &&
+          localStorage.getItem('trimo_theme_preference') !== 'system'
+        ) {
+          setThemePreference(acc.theme);
         }
-        const grantRes = await activatePendingEmailGrantsForUser(authUser);
-        if (!active) return;
-        if (grantRes.activatedCount > 0) {
-          setNoticeBanner(
-            (acc.preferredLanguage || language) === 'en'
-              ? `${grantRes.activatedCount} new shared space(s) automatically added to your account.`
-              : `${grantRes.activatedCount} nouvel(aux) espace(s) partagé(s) ajouté(s) automatiquement à votre compte.`
-          );
-          setTimeout(() => setNoticeBanner(null), 6000);
-        }
+        accountReady = true;
+        await runAutoGrantSync();
       } catch {
         // ignore transient bootstrap errors; links listener still runs
       }
@@ -379,12 +458,24 @@ const App: React.FC = () => {
       }
     );
 
+    const unsubPendingGrants = subscribePendingEmailGrantsForUser(authUser, () => {
+      if (!active) return;
+      void runAutoGrantSync();
+    });
+
+    const unsubStudentProfiles = subscribeStudentOwnProfileChanges(authUser.uid, () => {
+      if (!active) return;
+      void refreshProfilesRef.current();
+    });
+
     return () => {
       active = false;
       unsubAccount();
       unsubSupportSessions();
       unsubNotifications();
       unsubLinks();
+      unsubPendingGrants();
+      unsubStudentProfiles();
     };
   }, [authUser]);
 
@@ -395,9 +486,31 @@ const App: React.FC = () => {
     setAccessibleProfiles(loaded);
   }, [authUser, studentLinks, familyLinks]);
 
+  const refreshProfilesRef = useRef(refreshProfiles);
+  useEffect(() => {
+    refreshProfilesRef.current = refreshProfiles;
+  }, [refreshProfiles]);
+
   useEffect(() => {
     void refreshProfiles();
   }, [refreshProfiles]);
+
+  const familyIdsKey = useMemo(
+    () =>
+      familyLinks
+        .map((f) => f.familyId)
+        .filter(Boolean)
+        .sort()
+        .join(','),
+    [familyLinks]
+  );
+
+  useEffect(() => {
+    if (!authUser || !authUser.emailVerified || !familyIdsKey) return;
+    return subscribeFamilyChildrenChanges(familyIdsKey.split(','), () => {
+      void refreshProfilesRef.current();
+    });
+  }, [authUser, familyIdsKey]);
 
   const studentOwnProfiles = useMemo(
     () => accessibleProfiles.filter((p) => p.studentAccountUid === authUser?.uid),
@@ -558,6 +671,9 @@ const App: React.FC = () => {
       if (spaceMenuRef.current && !spaceMenuRef.current.contains(target)) {
         setIsSpaceMenuOpen(false);
       }
+      if (userMenuRef.current && !userMenuRef.current.contains(target)) {
+        setIsUserMenuOpen(false);
+      }
       if (notifRef.current && !notifRef.current.contains(target)) {
         setIsNotifDropdownOpen(false);
       }
@@ -603,11 +719,44 @@ const App: React.FC = () => {
   };
 
   const handleThemeChange = (newTheme: Theme) => {
-    setTheme(newTheme);
+    setThemePreference(newTheme);
     if (authUser && authUser.emailVerified) {
       void updateAccountPreferences(authUser.uid, { theme: newTheme });
     }
   };
+
+  const handleThemePreferenceChange = (pref: ThemePreference) => {
+    setThemePreference(pref);
+    const resolved = resolveEffectiveTheme(pref, systemPrefersDark);
+    if (authUser && authUser.emailVerified) {
+      void updateAccountPreferences(authUser.uid, { theme: resolved });
+    }
+  };
+
+  const handleToggleChronoFlowFab = (enabled: boolean) => {
+    setShowChronoFlowFab(enabled);
+    localStorage.setItem('showChronoFlowFab', enabled ? 'true' : 'false');
+  };
+
+  const handleToggleGradeAlerts = (enabled: boolean) => {
+    setGradeAlertsEnabled(enabled);
+    localStorage.setItem('trimo_grade_alerts', enabled ? 'true' : 'false');
+  };
+
+  const openProfileSettings = useCallback(
+    (
+      category: ProfileSettingsCategory = 'personal',
+      source: 'workspace' | 'space_selection' | 'super_admin' = 'workspace'
+    ) => {
+      setProfileSettingsCategory(category);
+      setProfileReturnSource(source);
+      setIsProfileSettingsOpen(true);
+      setIsUserMenuOpen(false);
+      setIsMobileMenuOpen(false);
+      setIsSpaceMenuOpen(false);
+    },
+    []
+  );
 
   const handleConsent = (granted: boolean) => {
     const status: ConsentStatus = granted ? 'granted' : 'denied';
@@ -926,21 +1075,6 @@ const App: React.FC = () => {
     localStorage.setItem('showChronoFlowFab', 'true');
   };
 
-  const handleRefreshDirectAccess = useCallback(async (): Promise<number> => {
-    if (!authUser || !authUser.emailVerified) return 0;
-    const grantRes = await activatePendingEmailGrantsForUser(authUser);
-    await refreshProfiles();
-    if (grantRes.activatedCount > 0) {
-      setNoticeBanner(
-        language === 'en'
-          ? `${grantRes.activatedCount} new shared space(s) added to your account.`
-          : `${grantRes.activatedCount} nouvel(aux) espace(s) ajouté(s) à votre compte.`
-      );
-      setTimeout(() => setNoticeBanner(null), 6000);
-    }
-    return grantRes.activatedCount;
-  }, [authUser, refreshProfiles, language]);
-
   const handleWorkspaceCompleted = async (result: {
     space: WorkspaceSpace;
     profileId?: string;
@@ -1186,6 +1320,115 @@ const App: React.FC = () => {
     );
   }
 
+  // Dedicated « Mon profil et paramètres » view (accessible from anywhere)
+  if (isProfileSettingsOpen) {
+    const backLabel =
+      profileReturnSource === 'super_admin'
+        ? t.profileSettings.backToConsole
+        : profileReturnSource === 'workspace' && hasAnyWorkspace
+          ? t.profileSettings.backToWorkspace
+          : t.profileSettings.backToSpaces;
+
+    return (
+      <>
+        <ProfileSettingsWorkspace
+          user={authUser}
+          account={account}
+          schoolLinks={schoolLinks}
+          familyLinks={familyLinks}
+          studentLinks={studentLinks}
+          studentOwnProfiles={studentOwnProfiles}
+          familyChildProfiles={familyChildProfiles}
+          activeChildProfileId={selectedChildProfileId}
+          platformPrivilege={platformPrivilege}
+          activeBreakGlassSessions={activeBreakGlassSessions}
+          globalConfig={globalConfig}
+          language={language}
+          themePreference={themePreference}
+          consentStatus={consentStatus}
+          showChronoFlowFab={showChronoFlowFab}
+          gradeAlertsEnabled={gradeAlertsEnabled}
+          initialCategory={profileSettingsCategory}
+          backLabel={backLabel}
+          onBack={() => {
+            setIsProfileSettingsOpen(false);
+            if (profileReturnSource === 'super_admin') {
+              navigateToSuperAdmin();
+            } else if (profileReturnSource === 'workspace' && hasAnyWorkspace) {
+              setActiveView('workspace');
+            } else {
+              setActiveView('space_selection');
+            }
+          }}
+          onSelectSpace={(space, schoolId) => {
+            setIsProfileSettingsOpen(false);
+            setIsSuperAdminRoute(false);
+            if (window.location.pathname.startsWith('/super-admin')) {
+              window.history.pushState({}, '', '/');
+            }
+            setActiveSpace(space);
+            if (space === 'school' && schoolId) {
+              setActiveSchoolId(schoolId);
+              setSelectedSchoolStudent(null);
+            }
+            setActiveView('workspace');
+          }}
+          onOpenChildDashboard={(profileId) => {
+            setIsProfileSettingsOpen(false);
+            setIsSuperAdminRoute(false);
+            setActiveSpace('family');
+            setSelectedChildProfileId(profileId);
+            setActiveTab('dashboard');
+            setActiveView('workspace');
+          }}
+          onOpenSuperAdmin={() => {
+            setIsProfileSettingsOpen(false);
+            navigateToSuperAdmin();
+          }}
+          onOpenWorkspaceModal={() => setIsWorkspaceModalOpen(true)}
+          onOpenSupport={() => setIsSupportModalOpen(true)}
+          onLanguageChange={handleLanguageChange}
+          onThemePreferenceChange={handleThemePreferenceChange}
+          onConsentChange={handleConsent}
+          onToggleChronoFlowFab={handleToggleChronoFlowFab}
+          onToggleGradeAlerts={handleToggleGradeAlerts}
+          t={t}
+        />
+
+        {isWorkspaceModalOpen && (
+          <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto">
+            <div className="w-full max-w-3xl">
+              <OnboardingWorkspaceModal
+                user={authUser}
+                autonomousProfile={autonomousStudentProfile}
+                account={account}
+                canClose={true}
+                onClose={() => setIsWorkspaceModalOpen(false)}
+                onCompleted={async (res) => {
+                  setIsProfileSettingsOpen(false);
+                  await handleWorkspaceCompleted(res);
+                }}
+                t={t}
+              />
+            </div>
+          </div>
+        )}
+
+        <SupportWidgetModal
+          isOpen={isSupportModalOpen}
+          onClose={() => setIsSupportModalOpen(false)}
+          language={language}
+          uid={authUser.uid}
+          displayName={account?.displayName || authUser.displayName || authUser.email || 'Utilisateur'}
+          email={authUser.email}
+          activeSpace={activeSpace}
+          activeBreakGlassSessions={activeBreakGlassSessions}
+        />
+        <OfflineIndicator t={t} />
+      </>
+    );
+  }
+
   // Dedicated /super-admin sovereign console route
   if (isSuperAdminRoute) {
     if (!privilegeReady || !platformPrivilege) {
@@ -1210,6 +1453,7 @@ const App: React.FC = () => {
           onToggleLanguage={() => handleLanguageChange(language === 'fr' ? 'en' : 'fr')}
           onToggleTheme={() => handleThemeChange(theme === 'dark' ? 'light' : 'dark')}
           onExitConsole={exitSuperAdmin}
+          onOpenProfileSettings={(cat) => openProfileSettings(cat || 'personal', 'super_admin')}
         />
         <OfflineIndicator t={t} />
       </>
@@ -1344,8 +1588,8 @@ const App: React.FC = () => {
             setActiveView('workspace');
           }}
           onWorkspaceCreated={handleWorkspaceCompleted}
-          onRefreshAccess={handleRefreshDirectAccess}
           onOpenSuperAdmin={navigateToSuperAdmin}
+          onOpenProfileSettings={(cat) => openProfileSettings(cat || 'personal', 'space_selection')}
           onOpenSupport={() => setIsSupportModalOpen(true)}
           onMarkNotificationRead={(id) => {
             void markNotificationRead(id);
@@ -1482,24 +1726,56 @@ const App: React.FC = () => {
                       </button>
                     )}
                     {hasFamilySpace && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveSpace('family');
-                          setSelectedSchoolStudent(null);
-                          setIsSpaceMenuOpen(false);
-                        }}
-                        className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-between gap-2 whitespace-nowrap ${
-                          activeSpace === 'family'
-                            ? 'bg-emerald-50 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-300'
-                            : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/70'
-                        }`}
-                      >
-                        <span className="inline-flex items-center gap-2">
-                          <Users size={14} /> {t.spaceFamily}
-                        </span>
-                        {activeSpace === 'family' && <Check size={14} />}
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveSpace('family');
+                            setSelectedSchoolStudent(null);
+                            setIsSpaceMenuOpen(false);
+                          }}
+                          className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-between gap-2 whitespace-nowrap ${
+                            activeSpace === 'family'
+                              ? 'bg-emerald-50 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-300'
+                              : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/70'
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <Users size={14} /> {t.spaceFamily}
+                          </span>
+                          {activeSpace === 'family' && <Check size={14} />}
+                        </button>
+                        {familyChildProfiles.length > 1 && (
+                          <div className="pl-6 pr-1 py-0.5 space-y-0.5">
+                            {familyChildProfiles.map((child) => {
+                              const selectedChild =
+                                activeSpace === 'family' && activeProfile?.id === child.id;
+                              return (
+                                <button
+                                  key={child.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setActiveSpace('family');
+                                    setSelectedChildProfileId(child.id);
+                                    setSelectedSchoolStudent(null);
+                                    setIsSpaceMenuOpen(false);
+                                  }}
+                                  className={`w-full text-left px-2 py-1.5 rounded-md text-[11px] font-medium flex items-center justify-between gap-2 truncate ${
+                                    selectedChild
+                                      ? 'bg-emerald-50/80 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 font-semibold'
+                                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/60'
+                                  }`}
+                                >
+                                  <span className="truncate">
+                                    {child.firstName} {child.lastName}
+                                  </span>
+                                  {selectedChild && <Check size={12} className="shrink-0" />}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </>
                     )}
                     {hasStudentSpace && (
                       <button
@@ -1562,6 +1838,7 @@ const App: React.FC = () => {
                 onClick={() => {
                   setIsNotifDropdownOpen((prev) => !prev);
                   setIsSpaceMenuOpen(false);
+                  setIsUserMenuOpen(false);
                   setIsMobileMenuOpen(false);
                 }}
                 className="relative p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700"
@@ -1677,6 +1954,106 @@ const App: React.FC = () => {
               </button>
             </div>
 
+            {/* Discreet User Avatar & Profile Menu */}
+            <div ref={userMenuRef} className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsUserMenuOpen((prev) => !prev);
+                  setIsSpaceMenuOpen(false);
+                  setIsNotifDropdownOpen(false);
+                  setIsMobileMenuOpen(false);
+                }}
+                className="inline-flex items-center gap-1.5 p-1 rounded-full hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+                aria-label={t.profileSettings.title}
+                title={t.profileSettings.title}
+                aria-expanded={isUserMenuOpen}
+                aria-haspopup="menu"
+              >
+                <UserAvatarBadge
+                  displayName={account?.displayName || authUser.displayName}
+                  email={authUser.email}
+                  photoURL={authUser.photoURL}
+                  size="sm"
+                />
+              </button>
+
+              {isUserMenuOpen && (
+                <div className="absolute right-0 mt-2 w-64 bg-white dark:bg-slate-800 rounded-xl shadow-xl border border-slate-200 dark:border-slate-700 p-2 z-40 space-y-1">
+                  <div className="px-2.5 py-2 border-b border-slate-200 dark:border-slate-700 mb-1">
+                    <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                      {account?.displayName || authUser.displayName || authUser.email}
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate">
+                      {authUser.email}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => openProfileSettings('personal', 'workspace')}
+                    className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/70 flex items-center gap-2"
+                  >
+                    <Settings size={14} className="text-blue-600 dark:text-blue-400" />
+                    <span>{t.profileSettings.title}</span>
+                  </button>
+
+                  {hasFamilySpace && (
+                    <button
+                      type="button"
+                      onClick={() => openProfileSettings('family', 'workspace')}
+                      className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/70 flex items-center gap-2"
+                    >
+                      <Users size={14} className="text-emerald-600 dark:text-emerald-400" />
+                      <span>{t.profileSettings.nav.family}</span>
+                    </button>
+                  )}
+
+                  {hasStudentSpace && (
+                    <button
+                      type="button"
+                      onClick={() => openProfileSettings('student_profile', 'workspace')}
+                      className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/70 flex items-center gap-2"
+                    >
+                      <GraduationCap size={14} className="text-blue-600 dark:text-blue-400" />
+                      <span>{t.profileSettings.nav.studentProfile}</span>
+                    </button>
+                  )}
+
+                  {hasSchoolSpace && (
+                    <button
+                      type="button"
+                      onClick={() => openProfileSettings('school_org', 'workspace')}
+                      className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/70 flex items-center gap-2"
+                    >
+                      <Building2 size={14} className="text-indigo-600 dark:text-indigo-400" />
+                      <span>{t.profileSettings.nav.schoolOrg}</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => openProfileSettings('help', 'workspace')}
+                    className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/70 flex items-center gap-2"
+                  >
+                    <HelpCircle size={14} className="text-slate-500" />
+                    <span>{t.profileSettings.nav.help}</span>
+                  </button>
+
+                  <div className="border-t border-slate-200 dark:border-slate-700 pt-1 mt-1">
+                    <button
+                      type="button"
+                      onClick={() => signOut(auth)}
+                      className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 flex items-center gap-2"
+                    >
+                      <LogOut size={14} />
+                      <span>{t.signOut}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
             {/* Responsive Menu Drawer/Dropdown (< xl: covers mobile, tablet, and 1024px-1279px laptops) */}
             <div ref={menuRef} className="xl:hidden relative shrink-0">
               <button
@@ -1684,6 +2061,7 @@ const App: React.FC = () => {
                 onClick={() => {
                   setIsMobileMenuOpen((prev) => !prev);
                   setIsSpaceMenuOpen(false);
+                  setIsUserMenuOpen(false);
                   setIsNotifDropdownOpen(false);
                 }}
                 className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300"
@@ -1694,9 +2072,29 @@ const App: React.FC = () => {
               </button>
               {isMobileMenuOpen && (
                 <div className="absolute top-full right-0 mt-2 w-64 bg-white dark:bg-slate-800 rounded-xl shadow-xl p-3 z-40 border border-slate-200 dark:border-slate-700 space-y-3">
-                  <div className="pb-2 border-b border-slate-200 dark:border-slate-700">
+                  <div className="pb-2 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
                     <Logo size="sm" />
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => openProfileSettings('personal', 'workspace')}
+                    className="w-full px-2.5 py-2 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 flex items-center gap-2.5 text-left hover:bg-slate-100 dark:hover:bg-slate-700/60"
+                  >
+                    <UserAvatarBadge
+                      displayName={account?.displayName || authUser.displayName}
+                      email={authUser.email}
+                      photoURL={authUser.photoURL}
+                      size="xs"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                        {t.profileSettings.title}
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        {account?.displayName || authUser.email}
+                      </p>
+                    </div>
+                  </button>
                   {hasAnyWorkspace && (
                     <div className="sm:hidden">
                       <p className="text-xs font-semibold text-slate-500 mb-1.5">{t.switchSpace}</p>
@@ -1719,21 +2117,46 @@ const App: React.FC = () => {
                           </button>
                         )}
                         {hasFamilySpace && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setActiveSpace('family');
-                              setSelectedSchoolStudent(null);
-                              setIsMobileMenuOpen(false);
-                            }}
-                            className={`text-left px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-2 ${
-                              activeSpace === 'family'
-                                ? 'bg-emerald-50 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-300'
-                                : ''
-                            }`}
-                          >
-                            <Users size={14} /> {t.spaceFamily}
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveSpace('family');
+                                setSelectedSchoolStudent(null);
+                                setIsMobileMenuOpen(false);
+                              }}
+                              className={`text-left px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-2 ${
+                                activeSpace === 'family'
+                                  ? 'bg-emerald-50 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-300'
+                                  : ''
+                              }`}
+                            >
+                              <Users size={14} /> {t.spaceFamily}
+                            </button>
+                            {familyChildProfiles.length > 1 && (
+                              <div className="pl-6 space-y-0.5">
+                                {familyChildProfiles.map((child) => (
+                                  <button
+                                    key={child.id}
+                                    type="button"
+                                    onClick={() => {
+                                      setActiveSpace('family');
+                                      setSelectedChildProfileId(child.id);
+                                      setSelectedSchoolStudent(null);
+                                      setIsMobileMenuOpen(false);
+                                    }}
+                                    className={`w-full text-left px-2 py-1 rounded text-[11px] truncate ${
+                                      activeSpace === 'family' && activeProfile?.id === child.id
+                                        ? 'font-bold text-emerald-600 dark:text-emerald-300'
+                                        : 'text-slate-600 dark:text-slate-300'
+                                    }`}
+                                  >
+                                    {child.firstName} {child.lastName}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </>
                         )}
                         {hasStudentSpace && (
                           <button
@@ -2047,38 +2470,7 @@ const App: React.FC = () => {
               </div>
             )}
 
-            {/* Parent Workspace Bar */}
-            {activeSpace === 'family' && (
-              <ParentWorkspaceBar
-                user={authUser}
-                familyLinks={familyLinks}
-                childProfiles={familyChildProfiles}
-                activeProfile={activeProfile}
-                studentLinks={studentLinks}
-                account={account}
-                language={language}
-                validityHours={globalConfig.invitationValidityHours}
-                onSelectProfile={(id) => {
-                  setSelectedChildProfileId(id);
-                  setActiveTab('dashboard');
-                }}
-                t={t}
-              />
-            )}
-
-            {/* Autonomous Student Parent Co-Management Bar */}
-            {activeSpace === 'student' &&
-              activeProfile &&
-              activeProfile.managementOwnerType === 'student' &&
-              activeProfile.managementOwnerId === authUser.uid && (
-                <StudentParentsBar
-                  user={authUser}
-                  profile={activeProfile}
-                  language={language}
-                  validityHours={globalConfig.invitationValidityHours}
-                  t={t}
-                />
-              )}
+            {/* Family/Student management bars removed from main workspace — all relocated to « Mon profil et paramètres » */}
 
             {/* Read-only Affiliation Notice */}
             {showAcademicShell && activeProfile && isReadOnly && (

@@ -12,24 +12,21 @@ import {
   WorkspaceSpace,
 } from '../types';
 import { ResolvedOperatorPrivilege } from '../src/services/superAdminService';
-import { canAccountClaimInvitation } from '../src/domain/securityHelpers';
 import Logo from './Logo';
 import OnboardingWorkspaceModal from './OnboardingWorkspaceModal';
 import PWAInstallButton from './PWAInstallButton';
 import PWAInstallBanner from './PWAInstallBanner';
+import UserAvatarBadge from './UserAvatarTrigger';
+import { ProfileSettingsCategory } from './profile-settings/ProfileSettingsWorkspace';
 import {
   ArrowRight,
   Bell,
   Building2,
-  CheckCircle2,
   GraduationCap,
   LifeBuoy,
   LogOut,
-  MailCheck,
   Moon,
   Plus,
-  RefreshCw,
-  ShieldAlert,
   ShieldCheck,
   Sun,
   Users,
@@ -57,8 +54,8 @@ interface SpaceSelectionScreenProps {
     profileId?: string;
     schoolId?: string;
   }) => Promise<void> | void;
-  onRefreshAccess: () => Promise<number>;
   onOpenSuperAdmin: () => void;
+  onOpenProfileSettings: (category?: ProfileSettingsCategory) => void;
   onOpenSupport: () => void;
   onMarkNotificationRead: (id: string) => void;
   onSignOut: () => void;
@@ -81,55 +78,17 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
   onToggleTheme,
   onSelectSpace,
   onWorkspaceCreated,
-  onRefreshAccess,
   onOpenSuperAdmin,
+  onOpenProfileSettings,
   onOpenSupport,
   onMarkNotificationRead,
   onSignOut,
   t,
 }) => {
-  const [refreshing, setRefreshing] = useState(false);
-  const [refreshFeedback, setRefreshFeedback] = useState<string | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [createModalChoice, setCreateModalChoice] = useState<
     'menu' | 'student' | 'family' | 'school' | null
   >(null);
   const [showNotifs, setShowNotifs] = useState(false);
-
-  const eligibility = canAccountClaimInvitation({
-    accountStatus: account?.accountStatus,
-  });
-
-  const translateInviteError = (codeOrMsg?: string | null): string => {
-    if (!codeOrMsg) return t.errorGeneric;
-    if (t.inviteErrors && t.inviteErrors[codeOrMsg]) {
-      return t.inviteErrors[codeOrMsg];
-    }
-    return codeOrMsg;
-  };
-
-  const handleRefreshAccess = async () => {
-    setRefreshing(true);
-    setErrorMsg(null);
-    setRefreshFeedback(null);
-    try {
-      const count = await onRefreshAccess();
-      setRefreshFeedback(
-        count > 0
-          ? typeof t.refreshAccessFoundNotice === 'function'
-            ? t.refreshAccessFoundNotice(count)
-            : `${count} espace(s) activé(s).`
-          : t.refreshAccessNoneNotice ||
-              (language === 'fr'
-                ? 'Aucun nouvel accès en attente pour cette adresse e-mail.'
-                : 'No pending shared workspaces found for this email.')
-      );
-    } catch (err: any) {
-      setErrorMsg(translateInviteError(err?.message));
-    } finally {
-      setRefreshing(false);
-    }
-  };
 
   const formatSchoolRole = (role: string): string => {
     if (role === 'school_admin') return language === 'fr' ? 'Administrateur établissement' : 'School Admin';
@@ -156,12 +115,28 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <Logo className="h-8 w-auto text-blue-700 dark:text-blue-400 shrink-0" />
-            <div className="hidden sm:block text-xs text-slate-500 dark:text-slate-400 border-l border-slate-200 dark:border-slate-700 pl-3 min-w-0">
-              <p className="font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[200px] md:max-w-[260px]">
-                {account?.displayName || user.displayName || user.email}
-              </p>
-              <p className="font-mono text-[11px] truncate max-w-[200px] md:max-w-[260px]">{user.email}</p>
-            </div>
+            <button
+              type="button"
+              onClick={() => onOpenProfileSettings('personal')}
+              className="flex items-center gap-2.5 pl-2.5 sm:pl-3 border-l border-slate-200 dark:border-slate-700 min-w-0 rounded-lg py-1 pr-2 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors text-left"
+              title={t.profileSettings?.title || 'Mon profil et paramètres'}
+              aria-label={t.profileSettings?.title || 'Mon profil et paramètres'}
+            >
+              <UserAvatarBadge
+                displayName={account?.displayName || user.displayName}
+                email={user.email}
+                photoURL={user.photoURL}
+                size="sm"
+              />
+              <div className="hidden sm:block text-xs text-slate-500 dark:text-slate-400 min-w-0">
+                <p className="font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[180px] md:max-w-[240px]">
+                  {account?.displayName || user.displayName || user.email}
+                </p>
+                <p className="text-[11px] text-blue-600 dark:text-blue-400 font-medium truncate">
+                  {t.profileSettings?.title || 'Mon profil et paramètres'}
+                </p>
+              </div>
+            </button>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -526,68 +501,6 @@ const SpaceSelectionScreen: React.FC<SpaceSelectionScreenProps> = ({
                   </span>
                 </button>
               </div>
-            </div>
-          )}
-        </section>
-
-        {/* ACCÈS PARTAGÉS SANS CODE NI LIEN */}
-        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-7 shadow-sm space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-            <div className="flex items-start gap-3.5">
-              <div className="w-11 h-11 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
-                <MailCheck size={22} />
-              </div>
-              <div>
-                <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 dark:text-white">
-                  {t.joinInviteTitle}
-                </h2>
-                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1 max-w-2xl">
-                  {t.joinInviteDesc}
-                </p>
-                {user.email && (
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5">
-                    {language === 'fr' ? 'Adresse active :' : 'Active email:'}{' '}
-                    <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">
-                      {user.email}
-                    </span>
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {eligibility.allowed && (
-              <button
-                type="button"
-                onClick={() => void handleRefreshAccess()}
-                disabled={refreshing}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-indigo-600 text-white text-xs sm:text-sm font-bold hover:bg-slate-800 dark:hover:bg-indigo-700 disabled:opacity-50 shrink-0 self-start sm:self-center"
-              >
-                <RefreshCw size={15} className={refreshing ? 'animate-spin' : ''} />
-                {refreshing
-                  ? t.refreshingAccessBtn || t.verifyingInviteBtn
-                  : t.refreshAccessBtn || t.verifyInviteBtn}
-              </button>
-            )}
-          </div>
-
-          {!eligibility.allowed && (
-            <div className="p-4 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 flex items-start gap-3 text-xs sm:text-sm text-amber-900 dark:text-amber-200">
-              <ShieldAlert className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-              <p className="font-bold">{translateInviteError(eligibility.reasonCode)}</p>
-            </div>
-          )}
-
-          {errorMsg && (
-            <div className="p-3.5 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 flex items-start gap-2.5 text-xs sm:text-sm text-rose-700 dark:text-rose-300">
-              <ShieldAlert size={16} className="shrink-0 mt-0.5" />
-              <span>{errorMsg}</span>
-            </div>
-          )}
-
-          {refreshFeedback && (
-            <div className="p-3.5 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 flex items-start gap-2.5 text-xs sm:text-sm text-emerald-800 dark:text-emerald-200">
-              <CheckCircle2 size={16} className="shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
-              <span>{refreshFeedback}</span>
             </div>
           )}
         </section>

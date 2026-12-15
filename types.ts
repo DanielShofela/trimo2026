@@ -15,6 +15,7 @@ export type EvaluationType =
 
 export type Language = 'en' | 'fr';
 export type Theme = 'light' | 'dark';
+export type ThemePreference = 'light' | 'dark' | 'system';
 export type ConsentStatus = 'pending' | 'granted' | 'denied';
 
 export type WorkspaceSpace = 'student' | 'family' | 'school';
